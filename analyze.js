@@ -116,9 +116,15 @@ function analyze(s,c,stream,st,ctx){
         const lbl=`${r.n} × ${r.sec>=60?r.sec/60+' min':r.sec+' s'}`, shown=ps.map(p=>mmss(p)).join(', ');
         const slow=ps.filter(p=>p>r.lo).length, fast=ps.filter(p=>p<r.hi).length;
         if(ws.length<r.n) bad(`${lbl}: only ${ws.length} found`);
-        else if(!slow){ if(!fast) good(`${lbl}: ${shown}/mi (goal ${mmss((r.lo+r.hi)/2)})`); else bad(`${lbl}: ${shown}/mi, ${fast} faster than ${mmss(r.hi)} (save it for race day)`);
-          const tgt=(r.lo+r.hi)/2, ex=expectedHR(st.thrPace/tgt,st.lthr), hr=H?repHR(H,ws,len):null;
-          if(ex&&hr&&hr<ex-3){out.push={kind:'run'};out.bits.push(`↑ Room to push: HR only ${Math.round(hr)} at the end of the reps (threshold running usually brings you to ~${Math.round(ex)}). Next time run the reps at ~${mmss(tgt-5)}/mi.`);} }
+        else if(!slow){
+          const tgt=(r.lo+r.hi)/2, ex=expectedHR(st.thrPace/tgt,st.lthr)||0.87*st.lthr, hr=H?repHR(H,ws,len):null, fastest=Math.min(...ps);
+          if(!fast){ good(`${lbl}: ${shown}/mi (goal ${mmss(tgt)})`);
+            if(hr&&hr<ex-3){out.push={kind:'run'};out.bits.push(`↑ Room to push: HR only ${Math.round(hr)} at the end of the reps (this pace usually brings you to ~${Math.round(ex)}). Next time run the reps at ~${mmss(tgt-5)}/mi.`);} }
+          else if(hr&&hr<ex-3){ good(`${lbl}: ${shown}/mi, faster than the ${mmss(tgt)} goal, and HR stayed at ${Math.round(hr)}`);
+            out.push={kind:'run'}; out.bits.push(`↑ You're faster than your settings: that pace barely moved your HR, so threshold pace is probably set too slow. Try ${mmss(st.thrPace-10)}/mi in Setup, then check the next quality run.`); }
+          else if(fastest<st.thrPace*0.96) bad(`${lbl}: ${shown}/mi. The goal was ${mmss(tgt)}; ${mmss(fastest)} is about 5K pace, which turns a threshold session into a much harder one. The point is time at a sustainable effort, so cap reps at ~${mmss(tgt-10)}/mi.${hr?'':' (No HR in the file to check whether it was easy for you.)'}`);
+          else bad(`${lbl}: ${shown}/mi, faster than the ${mmss(tgt)} goal. Close enough to threshold, but keep reps within ~10 s/mi of the goal.`);
+        }
         else if(slow) bad(`${lbl}: ${shown}/mi, ${slow} slower than ${mmss(r.lo)}`);
       }
       if(!pReps.length&&g.easy){
