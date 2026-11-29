@@ -358,16 +358,27 @@ function matchRaw(date){
 // Workouts done in the previous 3 days that matched nothing (e.g. a run on a rest day) count toward a later
 // session of the same type, within 3 days, so you are not told to repeat it. Done/Skip still override.
 function matchDay(date){
+  const start=addDays(date,-6), end=addDays(date,2), days={};
+  for(let d=start;d<=end;d=addDays(d,1)) days[d]=matchRaw(d);
+  // 1) Late: a workout that matched nothing on its own day first fills a session missed in the 2 days
+  //    before it (Friday's run done on Saturday counts for Friday, and Sunday's run is still open).
+  for(let d=start;d<=end;d=addDays(d,1)) for(const c of [...days[d].left]){
+    if((c.min||0)<15) continue;
+    for(const back of [addDays(d,-1),addDays(d,-2)]){
+      const x=days[back]?.items.find(x=>!x.auto&&!x.manual&&wantFor(x.s).includes(c.type));
+      if(x){x.auto=c;x.late=d;days[d].left.splice(days[d].left.indexOf(c),1);break;}
+    }
+  }
+  // 2) Early: whatever is still unmatched counts toward the next same-type session within 3 days
+  //    (a run on a rest day before Thursday's run, a Sunday lift before Monday's Strength A).
   let pool=[];
-  for(let d=addDays(date,-6);d<=date;d=addDays(d,1)){ // looks back across week boundaries (Sun lift → Mon strength)
-    const {items,left}=matchRaw(d);
-    items.forEach(x=>{ if(x.auto||x.manual) return;
+  for(let d=start;d<=end;d=addDays(d,1)){
+    days[d].items.forEach(x=>{ if(x.auto||x.manual) return;
       const k=pool.findIndex(c=>wantFor(x.s).includes(c.type)&&(c.min||0)>=15&&daysBetween(c.day,d)<=3);
       if(k>=0){x.auto=pool[k];x.early=pool[k].day;pool.splice(k,1);} });
-    if(d===date) return items;
-    pool.push(...left);
+    pool.push(...days[d].left);
   }
-  return [];
+  return days[date].items;
 }
 
 // ── formatting ──
@@ -405,9 +416,9 @@ function vToday(){
   if(b) html+=`<div class="kicker">${esc(b.name)} · ${esc(b.focus)}</div>`;
   if(!all.length) html+=`<div class="card muted">Nothing planned.</div>`;
   if(all.length&&all.every(s=>s.type==='rest')) html+=`<div class="sess"><div class="t">Rest</div><div class="d">${esc(all[0].detail)}${D(d).getDay()===3&&all[0].detail==='Off.'?' Date night with Sam.':''}</div></div>`;
-  items.forEach(({s,i,auto,manual,early})=>{
+  items.forEach(({s,i,auto,manual,early,late})=>{
     const capped=(r.zone==='AMBER'&&s.intensity)||(r.zone==='RED'&&s.type!=='rest');
-    const status=manual?.status==='skip'?`<span class="skip">Skipped${manual.note?': '+esc(manual.note):''}</span>`:manual?.status==='done'?`<span class="done">Done${manual.rpe?' · RPE '+manual.rpe:''}${manual.note?' · '+esc(manual.note):''}</span>`:auto?`<span class="done">Done${early?' '+dayName(early)+' (already counted)':''} (${auto.src}): ${Math.round(auto.min)} min${auto.hr?' · '+Math.round(auto.hr)+' bpm':''}${auto.np?' · NP '+Math.round(auto.np)+' W':auto.w?' · '+Math.round(auto.w)+' W':''}</span>`:'<span class="faint">Not done yet</span>';
+    const status=manual?.status==='skip'?`<span class="skip">Skipped${manual.note?': '+esc(manual.note):''}</span>`:manual?.status==='done'?`<span class="done">Done${manual.rpe?' · RPE '+manual.rpe:''}${manual.note?' · '+esc(manual.note):''}</span>`:auto?`<span class="done">Done${early?' '+dayName(early)+' (already counted)':late?' '+dayName(late)+' (late)':''} (${auto.src}): ${Math.round(auto.min)} min${auto.hr?' · '+Math.round(auto.hr)+' bpm':''}${auto.np?' · NP '+Math.round(auto.np)+' W':auto.w?' · '+Math.round(auto.w)+' W':''}</span>`:'<span class="faint">Not done yet</span>';
     html+=`<div class="sess ${s.type}"><div class="t">${esc(s.title)}${s.key?'<span class="tag key">KEY</span>':''}${s.test?'<span class="tag test">TEST</span>':''}${s.movedFrom?`<span class="tag capped">MOVED FROM ${dayName(s.movedFrom).toUpperCase()}</span>`:''}${s.swapped?'<span class="tag capped">SWAPPED</span>':''}${capped?`<span class="tag capped">${r.zone==='RED'?'REST TODAY':'CAP Z2'}</span>`:''}</div>
     <div class="d">${esc(s.detail)}</div>${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
     <div class="st">${status}</div>${!auto&&!manual?effortHTML(s,d):''}${auto&&manual?.status!=='skip'?reviewHTML(s,auto,manual,d):''}
@@ -513,10 +524,10 @@ function summaryText(n=28){
     const extra=matchRaw(d).left;
     if(!items.length&&!extra.length) {out.push(`${d} ${dayName(d)}: rest${tags?' ['+tags+']':''}`);continue}
     out.push(`${d} ${dayName(d)}${tags?' ['+tags+']':''}:`);
-    for(const {s,auto,manual,early} of items){
+    for(const {s,auto,manual,early,late} of items){
       let line=`  - ${s.title} (${s.min||'–'} min): `;
       if(manual?.status==='skip') line+=`SKIPPED${manual.note?' ('+manual.note+')':''}`;
-      else if(auto){line+=`done${early?' on '+dayName(early):''} [${auto.src}] ${r0(auto.min)} min, HR ${r0(auto.hr)}${auto.np?', NP '+r0(auto.np)+' W':''}`;
+      else if(auto){line+=`done${early?' on '+dayName(early):late?' late, on '+dayName(late):''} [${auto.src}] ${r0(auto.min)} min, HR ${r0(auto.hr)}${auto.np?', NP '+r0(auto.np)+' W':''}`;
         try{const a=ANALYZE.analyze(s,auto,streamOf(auto),st);if(a&&a.bits.length)line+=` → ${a.head}: ${a.bits.join(' | ')}`}catch(e){}}
       else if(manual?.status==='done') line+='marked done (no recording)';
       else line+=d<end?'MISSED':'not yet';
