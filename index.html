@@ -296,6 +296,32 @@ function lastPushOf(date,kind){
     }
   return null;
 }
+// What the session is for and how it should feel, in plain words, so the targets make sense up front.
+function purposeOf(s){
+  if(!window.ANALYZE) return null;
+  const st=S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
+  if(s.test) return 'Test: sets the targets for the next block. All-out but evenly paced.';
+  if(s.type==='strength') return 'Strength: durability and injury-proofing. Controlled reps, 2–3 short of failure.';
+  if(s.type==='rest') return null;
+  const run=g.reps.find(r=>r.unit==='pace'), bike=g.reps.find(r=>r.unit==='w');
+  if((s.type==='run'||s.type==='brick')&&run){
+    const t=(run.lo+run.hi)/2, k=st.thrPace/t;
+    if(k<0.98) return `Controlled threshold: deliberately ${Math.round(t-st.thrPace)} s/mi slower than your threshold (${mm(st.thrPace)}). Builds the engine with little fatigue. Should feel 6/10, comfortably hard. Don't run faster than ${mm(Math.max(st.thrPace,t-10))}/mi; faster turns it into a harder workout than planned.`;
+    if(k<1.02) return `Threshold: the pace you could hold for about an hour. Should feel 7/10, hard but steady, with one more rep left in you. Don't run faster than ${mm(t-10)}/mi.`;
+    return `Speed (5K-pace reps): raises your ceiling. Should feel 8–9/10 by the last rep. Hit the pace; don't sprint.`;
+  }
+  if(bike){
+    const k=((bike.lo+bike.hi)/2)/st.ftp;
+    if(k>=0.95) return `Threshold: the power you could hold for about an hour. 7/10, hard but steady. Don't ride above ${Math.round(bike.hi*1.03)} W.`;
+    if(k>=0.84) return `Sweet spot: the most FTP gain for the fatigue. 6–7/10, comfortably hard; you can say short sentences. Don't ride above ${Math.round(bike.hi*1.03)} W.`;
+    return `Race power: practice the exact power you'll hold in October. Steady is the skill; don't drift above ${bike.hi} W.`;
+  }
+  if(/strides/.test(s.detail)) return 'Easy run plus strides: conversation pace, then short relaxed bursts for form. 3–4/10.';
+  if(s.type==='run'||s.type==='brick') return 'Easy aerobic: builds the base. Conversation pace, 3–4/10. Slower is fine; faster is not.';
+  if(s.type==='bike') return 'Easy aerobic: builds the base. 3–4/10. Stay in Zone 2 even if it feels too easy; that is the point.';
+  return null;
+}
+function purposeHTML(s){let t=null;try{t=purposeOf(s)}catch(e){};return t?`<div class="tiny" style="margin-top:5px;opacity:.85">ⓘ ${esc(t)}</div>`:'';}
 function effortGuide(s,d){
   if(!window.ANALYZE||s.type==='rest'||s.type==='strength'||s.type==='swim') return null;
   const st=S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
@@ -311,6 +337,7 @@ function effortGuide(s,d){
   if(zone==='AMBER') return {kind:'hold',text:'Amber day: hold at the bottom of the target. No pushing today.'};
   const last=lastPushOf(d,s.type==='brick'?'bike':s.type), r=reps[0];
   const lastTxt=last?(last.push?` Your last one had room to push, so start rep 1 at the push target.`:last.warn?` Your last one missed the target, so start at the target and push only if rep 1 feels easy.`:''):'';
+  if(r.unit==='pace'&&st.thrPace/((r.lo+r.hi)/2)<0.98){const t=(r.lo+r.hi)/2;return {kind:'hold',text:`Controlled: run ${mm(t)}/mi, and no faster than ${mm(Math.max(st.thrPace,t-10))}/mi even if it feels easy. This one is meant to be comfortably hard.${last&&last.push?' Your last one had room to push, so feeling easy is expected.':''}`};}
   if(r.unit==='pace'){
     const t=(r.lo+r.hi)/2, push=t-5, cap=t-10, hr=Math.round(st.lthr*(st.thrPace/t>=0.95?0.93:0.87));
     return {kind:'push',text:`Push allowed. Target ${mm(t)}/mi. If rep 1 feels 6/10 or easier and HR stays under ~${hr}, run the rest at ${mm(push)}/mi. Ceiling ${mm(cap)}/mi: faster than that is racing, not training.${lastTxt}`};
@@ -420,7 +447,7 @@ function vToday(){
     const capped=(r.zone==='AMBER'&&s.intensity)||(r.zone==='RED'&&s.type!=='rest');
     const status=manual?.status==='skip'?`<span class="skip">Skipped${manual.note?': '+esc(manual.note):''}</span>`:manual?.status==='done'?`<span class="done">Done${manual.rpe?' · RPE '+manual.rpe:''}${manual.note?' · '+esc(manual.note):''}</span>`:auto?`<span class="done">Done${early?' '+dayName(early)+' (already counted)':late?' '+dayName(late)+' (late)':''} (${auto.src}): ${Math.round(auto.min)} min${auto.hr?' · '+Math.round(auto.hr)+' bpm':''}${auto.np?' · NP '+Math.round(auto.np)+' W':auto.w?' · '+Math.round(auto.w)+' W':''}</span>`:'<span class="faint">Not done yet</span>';
     html+=`<div class="sess ${s.type}"><div class="t">${esc(s.title)}${s.key?'<span class="tag key">KEY</span>':''}${s.test?'<span class="tag test">TEST</span>':''}${s.movedFrom?`<span class="tag capped">MOVED FROM ${dayName(s.movedFrom).toUpperCase()}</span>`:''}${s.swapped?'<span class="tag capped">SWAPPED</span>':''}${capped?`<span class="tag capped">${r.zone==='RED'?'REST TODAY':'CAP Z2'}</span>`:''}</div>
-    <div class="d">${esc(s.detail)}</div>${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
+    <div class="d">${esc(s.detail)}</div>${purposeHTML(s)}${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
     <div class="st">${status}</div>${!auto&&!manual?effortHTML(s,d):''}${auto&&manual?.status!=='skip'?reviewHTML(s,auto,manual,d):''}
     <div class="row wrap" style="margin-top:8px;gap:6px"><button class="btn sm ok" data-a="done" data-i="${i}">Done</button><button class="btn sm" data-a="skip" data-i="${i}">Skip</button><button class="btn sm" data-a="note" data-i="${i}">RPE / note</button>${manual?`<button class="btn sm" data-a="clear" data-i="${i}">Clear</button>`:''}</div></div>`;
   });
