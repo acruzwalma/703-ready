@@ -47,6 +47,15 @@ input:focus,textarea:focus{border-color:rgba(99,102,241,0.6)}
 .sess{border-left:3px solid var(--rest);padding:10px 12px;background:rgba(255,255,255,0.025);border-radius:0 10px 10px 0;margin-bottom:8px}
 .sess.swim{border-color:var(--swim)}.sess.bike{border-color:var(--bike)}.sess.run{border-color:var(--run)}.sess.brick{border-color:var(--brick)}.sess.strength{border-color:var(--str)}
 .sess .t{font-weight:700}.sess .d{font-size:12px;color:var(--mut);margin-top:4px}
+.steps{margin:8px 0 2px;display:grid;grid-template-columns:auto auto 1fr;gap:5px 10px;font-size:14px;align-items:baseline}
+.steps .tm{color:var(--mut);font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
+.steps .du{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.steps .hard{color:#fff}.steps .hardrow{color:#93c5fd}
+.steps .full{grid-column:1/-1;font-size:13px}
+.zbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;border:1px solid;margin-bottom:10px;font-size:13px;cursor:pointer}
+.zbar.GREEN{border-color:rgba(74,222,128,.35);background:rgba(74,222,128,.06)}.zbar.AMBER{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08)}
+.zbar.RED{border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.08)}.zbar.NONE{border-color:rgba(148,163,184,.3)}
+.zbar b{letter-spacing:.04em}
 .sess .st{font-size:11px;margin-top:6px}
 .tag{display:inline-block;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;margin-left:6px;vertical-align:middle}
 .tag.key{background:rgba(165,180,252,.15);color:var(--acc)}.tag.test{background:rgba(249,115,22,.15);color:#fdba74}.tag.capped{background:rgba(251,191,36,.15);color:var(--amber)}
@@ -133,7 +142,7 @@ async function openBox(box,pass){const te=new TextEncoder();const ub=s=>Uint8Arr
   const base=await crypto.subtle.importKey('raw',te.encode(pass),'PBKDF2',false,['deriveKey']);
   const k=await crypto.subtle.deriveKey({name:'PBKDF2',salt:ub(box.salt),iterations:200000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(box.iv)},k,ub(box.ct))))}
-let lastPull=0;
+let lastPull=0, zOpen=false;
 async function pull(){
   if(!GH||!key()){meta.remote=false;render();return}
   lastPull=Date.now();
@@ -297,6 +306,48 @@ function lastPushOf(date,kind){
   return null;
 }
 // What the session is for and how it should feel, in plain words, so the targets make sense up front.
+// The session as a timed list of steps (what to do, for how long, at what target).
+const clock=m=>`${Math.floor(m/60)}:${String(Math.round(m%60)).padStart(2,'0')}`;
+function stepsFor(s){
+  if(!window.ANALYZE||s.type==='rest') return [];
+  const st=S.settings, g=ANALYZE.goalOf(s,st), d=s.detail||'', T0=s.min||0, out=[], mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
+  if(s.type==='strength'||s.type==='swim') return d.split(/\s*·\s*|\.\s+/).filter(Boolean).map(x=>({a:x.replace(/\.$/,'')}));
+  if(s.test) return d.split(/\.\s+/).filter(Boolean).map(x=>({a:x.replace(/\.$/,'')}));
+  const isRun=s.type==='run';
+  const z2=g.steady||{lo:Math.round(st.ftp*0.56),hi:Math.round(st.ftp*0.72)};
+  const bikeEasy=`${z2.lo}–${z2.hi} W (ERG ${Math.round((z2.lo+z2.hi)/2/5)*5} W)`;
+  const easyPace=g.easy?`${mm(g.easy.fast)}–${mm(g.easy.slow)}/mi`:(()=>{const m=/\((\d+:\d\d–\d+:\d\d\/mi)\)/.exec(d);if(m)return m[1];try{return T(st).easy()}catch(e){return 'easy pace'}})();
+  const runPart=/then run (\d+) min/.exec(d), runMin=runPart?+runPart[1]:0, mainMin=T0-runMin;
+  const reps=g.reps.filter(r=>isRun?r.unit==='pace':r.unit==='w');
+  if(!reps.length){
+    const rp=/last (\d+) min at ([^;.]+)/.exec(d);
+    if(rp){out.push({t:T0-+rp[1],a:'Easy',x:easyPace});out.push({t:+rp[1],a:'Race pace',x:rp[2],hard:true});}
+    else out.push({t:mainMin,a:isRun?'Easy run':'Zone 2 ride',x:isRun?`${easyPace}, HR under ~${Math.round(st.lthr*0.89)}`:bikeEasy});
+    if(g.strides) out.push({a:'Then 4–6 × 20 s strides: fast but relaxed, 60–90 s easy jog between'});
+  } else {
+    const r=reps[0], repMin=r.sec/60, wu=+((/Warm up (\d+) min/.exec(d)||[])[1]||(g.steady?15:10));
+    const rest0=d.replace(/Warm up \d+ min/,'').replace(/then run \d+ min[^.]*/,''), rM=/(\d+) min (?:easy|jog)/.exec(rest0), rS=/(\d+) s (?:easy|jog)/.exec(rest0);
+    const body=mainMin-wu, work=r.n*repMin;
+    let rest=rM?+rM[1]:rS?+rS[1]/60:Math.max(3,Math.min(10,Math.round((body-work-10)/Math.max(1,r.n-1))));
+    let cd=Math.round(body-work-rest*(r.n-1)); if(cd<5) cd=g.steady?Math.max(0,cd):5;
+    const tgt=r.unit==='w'?`${r.lo}–${r.hi} W (ERG ${Math.round((r.lo+r.hi)/2)} W)`:`${mm((r.lo+r.hi)/2)}/mi`;
+    const restTxt=isRun?'easy jog or walk':(g.steady?bikeEasy:`easy spin, ERG ${Math.round(st.ftp*0.6/5)*5} W`);
+    out.push({t:wu,a:'Warm up',x:isRun?easyPace:(g.steady?bikeEasy:`build ${Math.round(st.ftp*0.55/5)*5} → ${Math.round(st.ftp*0.7/5)*5} W`)});
+    for(let k=0;k<r.n;k++){out.push({t:repMin,a:`Rep ${k+1} of ${r.n}`,x:tgt,hard:true});if(k<r.n-1)out.push({t:rest,a:'Recover',x:restTxt});}
+    if(cd>0) out.push({t:cd,a:g.steady?'Zone 2 to finish':'Cool down',x:isRun?easyPace:(g.steady?bikeEasy:`easy, ERG ${Math.round(st.ftp*0.55/5)*5} W`)});
+  }
+  if(runMin){out.push({a:'Transition: change shoes, under 5 min'});out.push({t:runMin,a:'Run off the bike, easy',x:easyPace});}
+  let c=0; for(const o of out) if(o.t>0){o.at=c;c+=o.t;}
+  return out;
+}
+function stepsHTML(s){
+  let st=[];try{st=stepsFor(s)}catch(e){}
+  if(!st.length) return `<div class="d">${esc(s.detail)}</div>`;
+  const timed=st.some(o=>o.t>0);
+  return `<div class="steps">${st.map(o=>o.t>0
+    ?`<span class="tm">${clock(o.at)}</span><span class="du ${o.hard?'hardrow':''}">${o.t%1?Math.round(o.t*60)+' s':Math.round(o.t)+' min'}</span><span class="${o.hard?'hardrow':''}"><b>${esc(o.a)}</b>${o.x?' · '+esc(o.x):''}</span>`
+    :`<span class="full">${timed?'• ':'• '}${esc(o.a)}${o.x?' · '+esc(o.x):''}</span>`).join('')}</div>`;
+}
 function purposeOf(s){
   if(!window.ANALYZE) return null;
   const st=S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
@@ -437,20 +488,24 @@ function vToday(){
   if(isCall(d)) html+=`<div class="banner">On call. ${dow>=5?'Weekend call: do the long sessions indoors (trainer, treadmill) and keep them.':'Weekday call: if the day falls apart, do today\'s session the next morning you can (not Wednesday).'} Your data showed no recovery cost from call nights, so nothing else changes.</div>`;
   const nts=notesFor(d); if(nts.length) html+=`<div class="banner" style="background:rgba(249,115,22,.08);border-color:rgba(249,115,22,.3);color:#fed7aa">${nts.map(esc).join('<br>')}</div>`;
   const v=r.vals;
+  const zline=`<b>${r.zone==='NONE'?'NO ZONE YET':r.zone}</b>${r.zone!=='GREEN'&&r.zone!=='NONE'?' · '+esc(ACTION[r.zone]):''}${v.hrv?` · HRV ${Math.round(v.hrv)} · RHR ${v.rhr??'–'} · Sleep ${v.sleep?(+v.sleep).toFixed(1)+' h':'–'}`:''} <span class="faint" style="margin-left:auto">${zOpen?'▴':'▾'}</span>`;
+  html+=`<div class="zbar ${r.zone}" data-a="ztoggle">${zline}</div>`;
+  if(zOpen){
   html+=`<div class="zone ${r.zone}"><div class="row between"><div class="zt">${r.zone==='NONE'?'No zone yet':r.zone}</div><div class="tiny faint">Rules v1 · guardrail</div></div>
   <div class="small" style="margin-top:4px">${esc(ACTION[r.zone])}</div><div class="tiny muted" style="margin-top:4px">${r.why.map(esc).join(' · ')}</div>
   ${v.hrv?`<div class="grid3" style="margin-top:10px"><div class="stat"><div class="l">HRV</div><div class="v">${Math.round(v.hrv)}<span class="tiny"> ms</span></div><div class="s">band ${Math.round(v.bandLo)}–${Math.round(v.bandHi)} · 7d ${v.hrv7?Math.round(v.hrv7):'–'}</div></div><div class="stat"><div class="l">Resting HR</div><div class="v">${v.rhr??'–'}</div><div class="s">base ${v.rhrBase?v.rhrBase.toFixed(1):'–'}</div></div><div class="stat"><div class="l">Sleep</div><div class="v">${v.sleep!=null?v.sleep.toFixed(1):'–'}<span class="tiny"> h</span></div><div class="s">recovery ${v.recovery??'–'}%</div></div></div>`:''}</div>`;
-  if(b) html+=`<div class="kicker">${esc(b.name)} · ${esc(b.focus)}</div>`;
+  }
   if(!all.length) html+=`<div class="card muted">Nothing planned.</div>`;
   if(all.length&&all.every(s=>s.type==='rest')) html+=`<div class="sess"><div class="t">Rest</div><div class="d">${esc(all[0].detail)}${D(d).getDay()===3&&all[0].detail==='Off.'?' Date night with Sam.':''}</div></div>`;
   items.forEach(({s,i,auto,manual,early,late})=>{
     const capped=(r.zone==='AMBER'&&s.intensity)||(r.zone==='RED'&&s.type!=='rest');
     const status=manual?.status==='skip'?`<span class="skip">Skipped${manual.note?': '+esc(manual.note):''}</span>`:manual?.status==='done'?`<span class="done">Done${manual.rpe?' · RPE '+manual.rpe:''}${manual.note?' · '+esc(manual.note):''}</span>`:auto?`<span class="done">Done${early?' '+dayName(early)+' (already counted)':late?' '+dayName(late)+' (late)':''} (${auto.src}): ${Math.round(auto.min)} min${auto.hr?' · '+Math.round(auto.hr)+' bpm':''}${auto.np?' · NP '+Math.round(auto.np)+' W':auto.w?' · '+Math.round(auto.w)+' W':''}</span>`:'<span class="faint">Not done yet</span>';
     html+=`<div class="sess ${s.type}"><div class="t">${esc(s.title)}${s.key?'<span class="tag key">KEY</span>':''}${s.test?'<span class="tag test">TEST</span>':''}${s.movedFrom?`<span class="tag capped">MOVED FROM ${dayName(s.movedFrom).toUpperCase()}</span>`:''}${s.swapped?'<span class="tag capped">SWAPPED</span>':''}${capped?`<span class="tag capped">${r.zone==='RED'?'REST TODAY':'CAP Z2'}</span>`:''}</div>
-    <div class="d">${esc(s.detail)}</div>${purposeHTML(s)}${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
+    ${s.min?`<div class="tiny muted" style="margin-top:2px">${s.min} min total</div>`:''}${stepsHTML(s)}${purposeHTML(s)}${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
     <div class="st">${status}</div>${!auto&&!manual?effortHTML(s,d):''}${auto&&manual?.status!=='skip'?reviewHTML(s,auto,manual,d):''}
     <div class="row wrap" style="margin-top:8px;gap:6px"><button class="btn sm ok" data-a="done" data-i="${i}">Done</button><button class="btn sm" data-a="skip" data-i="${i}">Skip</button><button class="btn sm" data-a="note" data-i="${i}">RPE / note</button>${manual?`<button class="btn sm" data-a="clear" data-i="${i}">Clear</button>`:''}</div></div>`;
   });
+  if(b) html+=`<div class="tiny faint" style="margin:4px 2px 10px">${esc(b.name)} · ${esc(b.focus)}</div>`;
   const extra=matchRaw(d).left; if(extra.length) html+=`<div class="card"><div class="kicker">Also recorded</div>${extra.map(c=>`<div class="small">${esc(c.label)} · ${Math.round(c.min||0)} min${c.hr?' · '+Math.round(c.hr)+' bpm':''} <span class="faint">(${c.src})</span></div>`).join('')}</div>`;
   return html;
 }
@@ -602,6 +657,7 @@ document.addEventListener('click',async e=>{
   else if(a==='savekey'){try{localStorage.setItem('703-key',document.getElementById('k').value.trim());localStorage.setItem('703-cid',document.getElementById('cid').value.trim())}catch(e){}msg='Saved';await pull();return}
   else if(a==='connect'){connectWhoop();return}
   else if(a==='pull'){await pull();return}
+  else if(a==='ztoggle'){zOpen=!zOpen;render();return}
   else if(a==='summary'){await copySummary();return}
   else if(a==='togtrip'){const L=S.settings.ignoreTrips=S.settings.ignoreTrips||[];const k=v;const ix=L.indexOf(k);if(ix>=0)L.splice(ix,1);else L.push(k);weekCache={};save()}
   else if(a==='savecalls'){S.settings.callDays=document.getElementById('calls').value.split(/[\s,]+/).filter(x=>/^\d{4}-\d\d-\d\d$/.test(x)).sort();save()}
