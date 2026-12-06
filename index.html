@@ -365,7 +365,11 @@ let PL=null, plTimer=null, plWake=null, plAudio=null;
 function plSteps(s){ // timed steps only; an untimed note becomes a short step you can skip
   return stepsFor(s).map(o=>o.t>0?o:{...o,t:/strides/i.test(o.a)?5:/Transition/.test(o.a)?3:0,note:true}).filter(o=>o.t>0);
 }
-function plSay(txt){ if(PL&&PL.mute) return; try{const u=new SpeechSynthesisUtterance(txt);u.rate=1.0;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){} }
+function plVoices(){ try{return speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)).sort((a,b)=>plRank(b)-plRank(a))}catch(e){return []} }
+function plRank(v){ const n=(v.name+' '+(v.voiceURI||'')).toLowerCase(); return (/premium/.test(n)?100:/enhanced/.test(n)?60:0)+(/en-us/i.test(v.lang)?10:0)+(/samantha|ava|zoe|evan|nathan|allison|susan|tom/.test(n)?5:0)-(/compact|eloquence|novelty|bells|bad news|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|albert|fred|junior|kathy|ralph/.test(n)?50:0); }
+function plVoice(){ const vs=plVoices(); return vs.find(v=>v.name===S.settings.voice)||vs[0]||null; }
+try{speechSynthesis.onvoiceschanged=()=>{if(view==='setup')render()}}catch(e){}
+function plSay(txt,force){ if(!force&&PL&&PL.mute) return; try{const u=new SpeechSynthesisUtterance(txt);const v=plVoice();if(v){u.voice=v;u.lang=v.lang}u.rate=+(S.settings.voiceRate||1);u.pitch=1;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){} }
 function plBeep(f=880,ms=150){ if(PL&&PL.mute) return; try{plAudio=plAudio||new (window.AudioContext||window.webkitAudioContext)();const o=plAudio.createOscillator(),g=plAudio.createGain();o.frequency.value=f;o.connect(g);g.connect(plAudio.destination);g.gain.value=.25;o.start();o.stop(plAudio.currentTime+ms/1000)}catch(e){} }
 function plSpeak(o){ // turn a step into something natural to hear
   let x=(o.x||'').replace(/\(ERG (\d+) W\)/,'').trim(), erg=/ERG (\d+) W/.exec(o.x||'');
@@ -679,8 +683,13 @@ function vSetup(){
   <div class="tiny muted" style="margin-top:8px">${GH?`Repo ${esc(GH.owner)}/${esc(GH.repo)}`:'Not on GitHub Pages: offline mode'} · Whoop ${meta.whoop_connected?'data loaded':'not connected yet'} · Intervals.icu ${IV.length?IV.length+' activities':'no data'}${msg?' · '+esc(msg):''}</div>
   ${GH?`<div class="tiny faint" style="margin-top:6px">Whoop redirect URL to register: ${esc(GH.redirect)}</div>`:''}</div>
   <div class="card"><h3>Thresholds <span class="tiny faint">${esc(st.ftpSource||'')}</span></h3><div class="grid3">
-  ${[['ftp','FTP (W)'],['thrPaceTxt','Threshold pace (/mi)'],['cssTxt','CSS (/100 m)'],['lthr','LTHR (bpm)'],['rhr','Resting HR'],['hrmaxRun','Max HR run']].map(([k,l])=>`<label class="tiny muted">${l}<input data-set="${k}" value="${k==='thrPaceTxt'?mmss(st.thrPace):k==='cssTxt'?mmss(st.css):st[k]}"></label>`).join('')}</div>
+  ${[['ftp','FTP (W)'],['thrPaceTxt','Threshold pace (/mi)'],['cssTxt','CSS (/100 m)'],['lthr','LTHR (bpm)'],['rhr','Resting HR'],['hrmaxBike','Max HR bike'],['hrmaxRun','Max HR run']].map(([k,l])=>`<label class="tiny muted">${l}<input data-set="${k}" value="${k==='thrPaceTxt'?mmss(st.thrPace):k==='cssTxt'?mmss(st.css):st[k]}"></label>`).join('')}</div>
   <div class="tiny muted" style="margin-top:6px">Every target in the plan is computed from these. After the 5K, threshold pace ≈ 5K pace + 20–25 s/mi.</div></div>
+  <div class="card"><h3>Workout voice</h3>${(()=>{const vs=plVoices();if(!vs.length)return '<div class="small muted">Voices are still loading; reopen Setup in a moment.</div>';const cur=plVoice();
+    return `<label class="tiny muted">Voice<select data-voice style="width:100%;margin-top:4px">${vs.map(v=>`<option value="${esc(v.name)}" ${cur&&cur.name===v.name?'selected':''}>${esc(v.name)}${/premium|enhanced/i.test(v.name+v.voiceURI)?' ★':''} · ${esc(v.lang)}</option>`).join('')}</select></label>
+    <label class="tiny muted" style="display:block;margin-top:8px">Speed<select data-vrate style="width:100%;margin-top:4px">${[[0.9,'Relaxed'],[1,'Normal'],[1.1,'Brisk']].map(([r,l])=>`<option value="${r}" ${(+(S.settings.voiceRate||1))===r?'selected':''}>${l}</option>`).join('')}</select></label>
+    <button class="btn sm" style="margin-top:8px" data-a="vtest">▶ Preview</button>
+    <div class="tiny muted" style="margin-top:8px">★ = Enhanced/Premium, the most natural-sounding. To get one: iPhone Settings → Accessibility → Spoken Content → Voices → English, download one marked Premium or Enhanced (e.g. Ava, Zoe, Evan), then reopen this app and pick it here.</div>`})()}</div>
   <div class="card"><h3>Calendar</h3>${W.calls?`<div class="small">Synced from Google Calendar: <b>${W.calls.filter(d=>d>=iso(new Date())).length}</b> upcoming call days${W.calls_synced?' · updated '+new Date(W.calls_synced).toLocaleDateString('en-US',{month:'short',day:'numeric'}):''}.</div><div class="tiny muted" style="margin-top:4px">Next: ${esc(W.calls.filter(d=>d>=iso(new Date())).slice(0,6).map(d=>fd(d)).join(' · ')||'none')}</div>+calExtras()+`:`<div class="small muted" style="margin-bottom:6px">Not synced from Google Calendar yet (add the GCAL_ICS_URL secret). Manual list:</div><textarea id="calls" rows="3" class="mono tiny">${esc((st.callDays||[]).join(', '))}</textarea><button class="btn sm" style="margin-top:6px" data-a="savecalls">Save call days</button>`}</div>
   <div class="card"><h3>Import and backup</h3><div class="small muted" style="margin-bottom:8px">No server? Import Whoop's CSV export (physiological_cycles.csv and workouts.csv) to run the rules and the load chart offline.</div>
   <div class="row wrap" style="gap:6px"><button class="btn" data-a="csv">Import Whoop CSVs</button><button class="btn" data-a="export">Export backup</button><button class="btn" data-a="import">Restore backup</button><button class="btn" data-a="reset">Reset</button></div></div>`;
@@ -760,6 +769,7 @@ document.addEventListener('click',async e=>{
   else if(a==='connect'){connectWhoop();return}
   else if(a==='pull'){await pull();return}
   else if(a==='ztoggle'){zOpen=!zOpen;render();return}
+  else if(a==='vtest'){plSay('Rep 2 of 3. Set ERG to 155 watts. 12 minutes.',true);return}
   else if(a==='play'){const it=matchDay(curDate).find(x=>String(x.i)===String(i));if(it)plStartSession(curDate,it.s);return}
   else if(a==='summary'){await copySummary();return}
   else if(a==='togtrip'){const L=S.settings.ignoreTrips=S.settings.ignoreTrips||[];const k=v;const ix=L.indexOf(k);if(ix>=0)L.splice(ix,1);else L.push(k);weekCache={};save()}
@@ -771,6 +781,8 @@ document.addEventListener('click',async e=>{
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.pred){const p=PREDS.find(x=>x.id===t.dataset.pred);const v=parseVal(p.kind,t.value);if(v==null)delete S.actuals[p.id];else S.actuals[p.id]=v;save();render()}
+  if(t.dataset.voice!==undefined){S.settings.voice=t.value;save();plSay('Rep 2 of 3. Set ERG to 155 watts. 12 minutes.',true);return}
+  if(t.dataset.vrate!==undefined){S.settings.voiceRate=+t.value;save();plSay('Rep 2 of 3. Set ERG to 155 watts.',true);return}
   if(t.dataset.set){const k=t.dataset.set;if(k==='thrPaceTxt'){const v=parseVal('pace',t.value);if(v)S.settings.thrPace=v}else if(k==='cssTxt'){const v=parseVal('css',t.value);if(v)S.settings.css=v}else{const v=parseFloat(t.value);if(!isNaN(v)){S.settings[k]=v;if(k==='ftp')S.settings.ftpSource='entered manually'}}save();render()}
 });
 document.getElementById('fit-file').addEventListener('change',async e=>{
