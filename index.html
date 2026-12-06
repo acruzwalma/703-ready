@@ -56,6 +56,18 @@ input:focus,textarea:focus{border-color:rgba(99,102,241,0.6)}
 .zbar.GREEN{border-color:rgba(74,222,128,.35);background:rgba(74,222,128,.06)}.zbar.AMBER{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08)}
 .zbar.RED{border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.08)}.zbar.NONE{border-color:rgba(148,163,184,.3)}
 .zbar b{letter-spacing:.04em}
+#player{position:fixed;inset:0;z-index:200;background:#0b1020;display:flex;flex-direction:column;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));color:#fff}
+#player .ptop{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--mut)}
+#player .pstep{margin-top:6vh;font-size:22px;font-weight:700;text-align:center}
+#player .ptgt{margin-top:10px;font-size:40px;font-weight:800;text-align:center;line-height:1.1;color:#93c5fd}
+#player .ptgt.easy{color:#e2e8f0}
+#player .psub{text-align:center;color:var(--mut);margin-top:6px;font-size:14px}
+#player .pclock{margin-top:5vh;font-size:84px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#player .pbar{height:8px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:8px}#player .pbar i{display:block;height:100%;background:#60a5fa}
+#player .pnext{margin-top:auto;padding:12px;border-radius:12px;background:rgba(255,255,255,.05);font-size:15px}
+#player .pbtns{display:grid;grid-template-columns:1fr 1.4fr 1fr 1fr;gap:8px;margin-top:12px}
+#player .pbtns button{padding:14px 0;font-size:16px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#fff}
+#player .pbtns .main{background:#2563eb;border-color:#2563eb;font-weight:700}
 .sess .st{font-size:11px;margin-top:6px}
 .tag{display:inline-block;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;margin-left:6px;vertical-align:middle}
 .tag.key{background:rgba(165,180,252,.15);color:var(--acc)}.tag.test{background:rgba(249,115,22,.15);color:#fdba74}.tag.capped{background:rgba(251,191,36,.15);color:var(--amber)}
@@ -348,6 +360,73 @@ function stepsHTML(s){
     ?`<span class="tm">${clock(o.at)}</span><span class="du ${o.hard?'hardrow':''}">${o.t%1?Math.round(o.t*60)+' s':Math.round(o.t)+' min'}</span><span class="${o.hard?'hardrow':''}"><b>${esc(o.a)}</b>${o.x?' · '+esc(o.x):''}</span>`
     :`<span class="full">${timed?'• ':'• '}${esc(o.a)}${o.x?' · '+esc(o.x):''}</span>`).join('')}</div>`;
 }
+// ── Workout player: step timer with spoken callouts ──
+let PL=null, plTimer=null, plWake=null, plAudio=null;
+function plSteps(s){ // timed steps only; an untimed note becomes a short step you can skip
+  return stepsFor(s).map(o=>o.t>0?o:{...o,t:/strides/i.test(o.a)?5:/Transition/.test(o.a)?3:0,note:true}).filter(o=>o.t>0);
+}
+function plSay(txt){ if(PL&&PL.mute) return; try{const u=new SpeechSynthesisUtterance(txt);u.rate=1.0;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){} }
+function plBeep(f=880,ms=150){ if(PL&&PL.mute) return; try{plAudio=plAudio||new (window.AudioContext||window.webkitAudioContext)();const o=plAudio.createOscillator(),g=plAudio.createGain();o.frequency.value=f;o.connect(g);g.connect(plAudio.destination);g.gain.value=.25;o.start();o.stop(plAudio.currentTime+ms/1000)}catch(e){} }
+function plSpeak(o){ // turn a step into something natural to hear
+  let x=(o.x||'').replace(/\(ERG (\d+) W\)/,'').trim(), erg=/ERG (\d+) W/.exec(o.x||'');
+  x=x.replace(/(\d+)–(\d+)/g,'$1 to $2').replace(/ W\b/g,' watts').replace(/\/mi/g,' per mile').replace(/HR/g,'heart rate');
+  const dur=o.t%1?Math.round(o.t*60)+' seconds':Math.round(o.t)+(Math.round(o.t)===1?' minute':' minutes');
+  return `${o.a}. ${erg?'Set ERG to '+erg[1]+' watts. ':x?x+'. ':''}${dur}.`;
+}
+function plSave(){ try{localStorage.setItem('703-player',JSON.stringify(PL?{d:PL.d,i:PL.i,start:PL.start,paused:PL.paused,pausedMs:PL.pausedMs,mute:PL.mute}:null))}catch(e){} }
+async function plLock(){ try{if(navigator.wakeLock&&document.visibilityState==='visible') plWake=await navigator.wakeLock.request('screen')}catch(e){} }
+function plStartSession(d,s){ const i=sessionsFor(d).findIndex(x=>x.title===s.title); plStart(d,i,null); }
+function plStart(d,i,resume){
+  const s=sessionsFor(d)[i]; if(!s) return;
+  const steps=plSteps(s); if(!steps.length) return;
+  PL=resume?{...resume,s,steps}:{d,i,s,steps,start:Date.now(),paused:null,pausedMs:0,mute:false,last:-1,warned:-1};
+  PL.last=-1; PL.warned=-1; plSave(); plLock();
+  try{plAudio=plAudio||new (window.AudioContext||window.webkitAudioContext)();plAudio.resume()}catch(e){}
+  if(!resume) plSay(`Starting. ${s.title.replace(/^(Bike|Run) \d+:\s*/,'').replace(/×/g,'by').replace(/\bmin\b/g,'minute')}.`);
+  clearInterval(plTimer); plTimer=setInterval(plTick,250); plTick();
+}
+function plElapsed(){ return ((PL.paused||Date.now())-PL.start-PL.pausedMs)/1000; }
+function plTick(){
+  if(!PL) return; const el=plElapsed(), steps=PL.steps; let c=0, idx=steps.length, into=0;
+  for(let k=0;k<steps.length;k++){const L=steps[k].t*60; if(el<c+L){idx=k;into=el-c;break} c+=L;}
+  const total=steps.reduce((a,o)=>a+o.t*60,0);
+  if(idx>=steps.length){ if(PL.last!==-2){PL.last=-2;plSay('Workout complete. Nice work.');plBeep(660,400)} plRender(null,0,total,total); return; }
+  const o=steps[idx], left=o.t*60-into;
+  if(idx!==PL.last){ PL.last=idx; if(!PL.paused){ plBeep(1046,250); plSay(plSpeak(o)); } }
+  if(left<=10.2&&PL.warned!==idx&&idx<steps.length-1&&!PL.paused){ PL.warned=idx; const n=steps[idx+1]; const erg=/ERG (\d+) W/.exec(n.x||''); plSay(`Ten seconds. Next, ${n.a}${erg?', '+erg[1]+' watts':''}.`); }
+  if(left<=3.2&&left>0&&!PL.paused){ const sec=Math.ceil(left); if(PL.beepAt!==idx+'-'+sec){PL.beepAt=idx+'-'+sec;plBeep(880,120)} }
+  plRender(o,left,el,total,idx);
+}
+function plRender(o,left,el,total,idx){
+  let el2=document.getElementById('player'); if(!el2){el2=document.createElement('div');el2.id='player';document.body.appendChild(el2);}
+  const mmss=x=>{x=Math.max(0,Math.ceil(x));return `${Math.floor(x/60)}:${String(x%60).padStart(2,'0')}`};
+  const n=o&&PL.steps[idx+1];
+  el2.innerHTML=`<div class="ptop"><span>${esc(PL.s.title)}</span><span>${mmss(el)} / ${mmss(total)}</span></div>
+   <div class="pbar"><i style="width:${Math.min(100,el/total*100)}%"></i></div>
+   ${o?`<div class="pstep">${esc(o.a)}${o.note?'':`<span class="faint" style="font-weight:400;font-size:15px"> · step ${idx+1} of ${PL.steps.length}</span>`}</div>
+   <div class="ptgt ${o.hard?'':'easy'}">${esc(((/ERG (\d+) W/.exec(o.x||'')||[])[1]?(/ERG (\d+) W/.exec(o.x)[1]+' W'):(o.x||'').replace(/,? ?HR.*$/,'')))||'&nbsp;'}</div>
+   <div class="psub">${esc((o.x||'').replace(/\s*\(ERG \d+ W\)/,''))}</div>
+   <div class="pclock">${mmss(left)}</div>${PL.paused?'<div class="psub" style="color:var(--amber)">Paused</div>':''}`
+   :`<div class="pstep" style="margin-top:20vh">Workout complete</div><div class="psub">Record stays in your watch / Wahoo app. It will sync and be reviewed here.</div>`}
+   <div class="pnext">${n?`Next: <b>${esc(n.a)}</b>${n.x?' · '+esc(n.x):''} · ${n.t%1?Math.round(n.t*60)+' s':Math.round(n.t)+' min'}`:o?'Last step':''}</div>
+   <div class="pbtns"><button data-p="back">⏮</button><button class="main" data-p="${o?(PL.paused?'resume':'pause'):'close'}">${o?(PL.paused?'▶ Resume':'⏸ Pause'):'Close'}</button><button data-p="skip">⏭</button><button data-p="mute">${PL.mute?'🔇':'🔊'}</button></div>
+   <div style="text-align:center;margin-top:10px"><button class="btn sm" data-p="end">End workout</button></div>`;
+}
+function plAction(a){
+  if(!PL) return; const el=plElapsed(); let c=0, starts=[]; for(const o of PL.steps){starts.push(c);c+=o.t*60}
+  const idx=Math.max(0,starts.findLastIndex?starts.findLastIndex(x=>x<=el):starts.filter(x=>x<=el).length-1);
+  if(a==='pause'){PL.paused=Date.now();plSay('Paused.')}
+  else if(a==='resume'){PL.pausedMs+=Date.now()-PL.paused;PL.paused=null;PL.last=-1;plLock()}
+  else if(a==='skip'&&idx<PL.steps.length-1){PL.start-= (starts[idx+1]-el)*1000;PL.last=-1;PL.warned=-1}
+  else if(a==='back'){const tgt=(el-starts[idx]>5||idx===0)?starts[idx]:starts[idx-1];PL.start+= (el-tgt)*1000;PL.last=-1;PL.warned=-1}
+  else if(a==='mute'){PL.mute=!PL.mute;if(PL.mute)try{speechSynthesis.cancel()}catch(e){}}
+  else if(a==='end'||a==='close'){if(a==='close'||confirmEnd()){clearInterval(plTimer);PL=null;plSave();document.getElementById('player')?.remove();try{plWake&&plWake.release()}catch(e){};return}}
+  plSave(); plTick();
+}
+function confirmEnd(){ const b=document.querySelector('[data-p="end"]'); if(b&&b.dataset.armed){return true} if(b){b.dataset.armed=1;b.textContent='Tap again to end';setTimeout(()=>{if(b){delete b.dataset.armed;b.textContent='End workout'}},3000)} return false; }
+document.addEventListener('click',e=>{const b=e.target.closest('[data-p]'); if(b){e.preventDefault();plAction(b.dataset.p)}});
+document.addEventListener('visibilitychange',()=>{ if(PL&&document.visibilityState==='visible'){plLock();PL.last=PL.last;plTick()} });
+function plResume(){ try{const r=JSON.parse(localStorage.getItem('703-player')||'null'); if(r&&Date.now()-r.start<6*3600e3) plStart(r.d,r.i,r);}catch(e){} }
 function purposeOf(s){
   if(!window.ANALYZE) return null;
   const st=S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
@@ -503,7 +582,7 @@ function vToday(){
     html+=`<div class="sess ${s.type}"><div class="t">${esc(s.title)}${s.key?'<span class="tag key">KEY</span>':''}${s.test?'<span class="tag test">TEST</span>':''}${s.movedFrom?`<span class="tag capped">MOVED FROM ${dayName(s.movedFrom).toUpperCase()}</span>`:''}${s.swapped?'<span class="tag capped">SWAPPED</span>':''}${capped?`<span class="tag capped">${r.zone==='RED'?'REST TODAY':'CAP Z2'}</span>`:''}</div>
     ${s.min?`<div class="tiny muted" style="margin-top:2px">${s.min} min total</div>`:''}${stepsHTML(s)}${purposeHTML(s)}${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
     <div class="st">${status}</div>${!auto&&!manual?effortHTML(s,d):''}${auto&&manual?.status!=='skip'?reviewHTML(s,auto,manual,d):''}
-    <div class="row wrap" style="margin-top:8px;gap:6px"><button class="btn sm ok" data-a="done" data-i="${i}">Done</button><button class="btn sm" data-a="skip" data-i="${i}">Skip</button><button class="btn sm" data-a="note" data-i="${i}">RPE / note</button>${manual?`<button class="btn sm" data-a="clear" data-i="${i}">Clear</button>`:''}</div></div>`;
+    <div class="row wrap" style="margin-top:8px;gap:6px">${!auto&&!manual&&(()=>{try{return stepsFor(s).some(o=>o.t>0)}catch(e){return false}})()?`<button class="btn sm" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:700" data-a="play" data-i="${i}">▶ Start workout</button>`:''}<button class="btn sm ok" data-a="done" data-i="${i}">Done</button><button class="btn sm" data-a="skip" data-i="${i}">Skip</button><button class="btn sm" data-a="note" data-i="${i}">RPE / note</button>${manual?`<button class="btn sm" data-a="clear" data-i="${i}">Clear</button>`:''}</div></div>`;
   });
   if(b) html+=`<div class="tiny faint" style="margin:4px 2px 10px">${esc(b.name)} · ${esc(b.focus)}</div>`;
   const extra=matchRaw(d).left; if(extra.length) html+=`<div class="card"><div class="kicker">Also recorded</div>${extra.map(c=>`<div class="small">${esc(c.label)} · ${Math.round(c.min||0)} min${c.hr?' · '+Math.round(c.hr)+' bpm':''} <span class="faint">(${c.src})</span></div>`).join('')}</div>`;
@@ -658,6 +737,7 @@ document.addEventListener('click',async e=>{
   else if(a==='connect'){connectWhoop();return}
   else if(a==='pull'){await pull();return}
   else if(a==='ztoggle'){zOpen=!zOpen;render();return}
+  else if(a==='play'){const it=matchDay(curDate).find(x=>String(x.i)===String(i));if(it)plStartSession(curDate,it.s);return}
   else if(a==='summary'){await copySummary();return}
   else if(a==='togtrip'){const L=S.settings.ignoreTrips=S.settings.ignoreTrips||[];const k=v;const ix=L.indexOf(k);if(ix>=0)L.splice(ix,1);else L.push(k);weekCache={};save()}
   else if(a==='savecalls'){S.settings.callDays=document.getElementById('calls').value.split(/[\s,]+/).filter(x=>/^\d{4}-\d\d-\d\d$/.test(x)).sort();save()}
@@ -685,7 +765,7 @@ document.getElementById('csv-file').addEventListener('change',async e=>{
   e.target.value='';msg=`Imported ${nd} days, ${nw} workouts`;save();render();
 });
 document.getElementById('json-file').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(confirm('Replace app data with this backup?')){S={...S,...d,settings:{...DEFAULTS,...(d.settings||{})}};save();render()}}catch(err){alert('Invalid backup file')}e.target.value=''});
-load(); render(); pull();
+load(); render(); pull(); plResume();
 // A home-screen app that comes back from the background keeps the old page: check for new data then
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastPull>60000)pull()});
 </script>
