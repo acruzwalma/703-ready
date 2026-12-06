@@ -381,6 +381,7 @@ function plStart(d,i,resume){
   const steps=plSteps(s); if(!steps.length) return;
   PL=resume?{...resume,s,steps}:{d,i,s,steps,start:Date.now(),paused:null,pausedMs:0,mute:false,last:-1,warned:-1};
   PL.last=-1; PL.warned=-1; plSave(); plLock();
+  try{if(navigator.audioSession) navigator.audioSession.type='transient'}catch(e){} // iOS 17+: lower Spotify during a callout, then bring it back
   try{plAudio=plAudio||new (window.AudioContext||window.webkitAudioContext)();plAudio.resume()}catch(e){}
   if(!resume) plSay(`Starting. ${s.title.replace(/^(Bike|Run) \d+:\s*/,'').replace(/×/g,'by').replace(/\bmin\b/g,'minute')}.`);
   clearInterval(plTimer); plTimer=setInterval(plTick,250); plTick();
@@ -410,7 +411,7 @@ function plRender(o,left,el,total,idx){
    :`<div class="pstep" style="margin-top:20vh">Workout complete</div><div class="psub">Record stays in your watch / Wahoo app. It will sync and be reviewed here.</div>`}
    <div class="pnext">${n?`Next: <b>${esc(n.a)}</b>${n.x?' · '+esc(n.x):''} · ${n.t%1?Math.round(n.t*60)+' s':Math.round(n.t)+' min'}`:o?'Last step':''}</div>
    <div class="pbtns"><button data-p="back">⏮</button><button class="main" data-p="${o?(PL.paused?'resume':'pause'):'close'}">${o?(PL.paused?'▶ Resume':'⏸ Pause'):'Close'}</button><button data-p="skip">⏭</button><button data-p="mute">${PL.mute?'🔇':'🔊'}</button></div>
-   <div style="text-align:center;margin-top:10px"><button class="btn sm" data-p="end">End workout</button></div>`;
+   <div style="text-align:center;margin-top:10px"><button class="btn sm" data-p="end" ${PL.endArmed&&Date.now()-PL.endArmed<4000?'style="background:#b91c1c;border-color:#b91c1c;color:#fff"':''}>${PL.endArmed&&Date.now()-PL.endArmed<4000?'Tap again to end':'End workout'}</button></div>`;
 }
 function plAction(a){
   if(!PL) return; const el=plElapsed(); let c=0, starts=[]; for(const o of PL.steps){starts.push(c);c+=o.t*60}
@@ -423,8 +424,8 @@ function plAction(a){
   else if(a==='end'||a==='close'){if(a==='close'||confirmEnd()){clearInterval(plTimer);PL=null;plSave();document.getElementById('player')?.remove();try{plWake&&plWake.release()}catch(e){};return}}
   plSave(); plTick();
 }
-function confirmEnd(){ const b=document.querySelector('[data-p="end"]'); if(b&&b.dataset.armed){return true} if(b){b.dataset.armed=1;b.textContent='Tap again to end';setTimeout(()=>{if(b){delete b.dataset.armed;b.textContent='End workout'}},3000)} return false; }
-document.addEventListener('click',e=>{const b=e.target.closest('[data-p]'); if(b){e.preventDefault();plAction(b.dataset.p)}});
+function confirmEnd(){ if(PL.endArmed&&Date.now()-PL.endArmed<4000) return true; PL.endArmed=Date.now(); return false; }
+document.addEventListener('pointerdown',e=>{const b=e.target.closest('[data-p]'); if(b){e.preventDefault();plAction(b.dataset.p)}});
 document.addEventListener('visibilitychange',()=>{ if(PL&&document.visibilityState==='visible'){plLock();PL.last=PL.last;plTick()} });
 function plResume(){ try{const r=JSON.parse(localStorage.getItem('703-player')||'null'); if(r&&Date.now()-r.start<6*3600e3) plStart(r.d,r.i,r);}catch(e){} }
 function purposeOf(s){
