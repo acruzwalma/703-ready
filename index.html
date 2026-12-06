@@ -478,6 +478,30 @@ function purposeOf(s){
   if(s.type==='bike') return 'Easy aerobic: builds the base. 3–4/10. Stay in Zone 2 even if it feels too easy; that is the point.';
   return null;
 }
+// Progress vs the last session of the same kind: minutes at the target and the target itself.
+function workOf(s){
+  const st=S.settings, g=ANALYZE.goalOf(s,st), r=g.reps.find(x=>s.type==='run'?x.unit==='pace':x.unit==='w'); if(!r) return null;
+  const mid=(r.lo+r.hi)/2, k=r.unit==='w'?mid/st.ftp:st.thrPace/mid;
+  const kind=r.unit==='w'?(k>=0.95?'threshold':k>=0.84?'sweet spot':'race power'):(k>=1.02?'5K pace':k>=0.98?'threshold pace':'controlled threshold');
+  return {kind,min:r.n*r.sec/60,rep:r.sec/60,tgt:r.unit==='w'?`${r.lo}–${r.hi} W`:ANALYZE.pace(1609.344/mid)};
+}
+function progressHTML(s,d){
+  if(!window.ANALYZE||!s.key||s.test) return '';
+  let w=null; try{w=workOf(s)}catch(e){}
+  if(!w&&!/^Long run/.test(s.title)) return '';
+  for(let x=addDays(d,-1),k=0;k<42;x=addDays(x,-1),k++){
+    for(const p of sessionsFor(x)){
+      if(!p.key||p.test||p.type!==s.type) continue;
+      if(!w){ if(/^Long run/.test(p.title)) return `<div class="tiny" style="margin-top:4px;color:#86efac">${s.min>p.min?'↗':s.min<p.min?'↘':'→'} Long run ${s.min} min (last: ${p.min} min, ${fd(x)})</div>`; continue; }
+      let pw=null; try{pw=workOf(p)}catch(e){} if(!pw||pw.kind!==w.kind) continue;
+      const longer=w.rep>pw.rep, up=w.min>pw.min||longer, down=w.min<pw.min&&!longer;
+      const arrow=up?'↗':down?'↘':'→';
+      const why=longer?` · longer reps (${Math.round(w.rep)} vs ${Math.round(pw.rep)} min)${w.min<pw.min?', a bit less total':''}: harder to hold`:down?' · lighter on purpose before the next step up':w.min===pw.min&&w.tgt===pw.tgt?' · same as last time: own it, push only if the guide allows':'';
+      return `<div class="tiny" style="margin-top:4px;color:#86efac">${arrow} ${Math.round(w.min)} min at ${w.kind} (last: ${Math.round(pw.min)} min, ${fd(x)})${w.tgt!==pw.tgt?` · target now ${w.tgt} (was ${pw.tgt})`:''}${why}</div>`;
+    }
+  }
+  return `<div class="tiny" style="margin-top:4px;color:#86efac">★ First ${w?w.kind:'long run'} session of this kind in 6 weeks</div>`;
+}
 function purposeHTML(s){let t=null;try{t=purposeOf(s)}catch(e){};return t?`<div class="tiny" style="margin-top:5px;opacity:.85">ⓘ ${esc(t)}</div>`:'';}
 function effortGuide(s,d){
   if(!window.ANALYZE||s.type==='rest'||s.type==='strength'||s.type==='swim') return null;
@@ -607,7 +631,7 @@ function vToday(){
     const capped=(r.zone==='AMBER'&&s.intensity)||(r.zone==='RED'&&s.type!=='rest');
     const status=manual?.status==='skip'?`<span class="skip">Skipped${manual.note?': '+esc(manual.note):''}</span>`:manual?.status==='done'?`<span class="done">Done${manual.rpe?' · RPE '+manual.rpe:''}${manual.note?' · '+esc(manual.note):''}</span>`:auto?`<span class="done">Done${early?' '+dayName(early)+' (already counted)':late?' '+dayName(late)+' (late)':''} (${auto.src}): ${Math.round(auto.min)} min${auto.hr?' · '+Math.round(auto.hr)+' bpm':''}${auto.np?' · NP '+Math.round(auto.np)+' W':auto.w?' · '+Math.round(auto.w)+' W':''}</span>`:'<span class="faint">Not done yet</span>';
     html+=`<div class="sess ${s.type}"><div class="t">${esc(s.title)}${s.key?'<span class="tag key">KEY</span>':''}${s.test?'<span class="tag test">TEST</span>':''}${s.movedFrom?`<span class="tag capped">MOVED FROM ${dayName(s.movedFrom).toUpperCase()}</span>`:''}${s.swapped?'<span class="tag capped">SWAPPED</span>':''}${capped?`<span class="tag capped">${r.zone==='RED'?'REST TODAY':'CAP Z2'}</span>`:''}</div>
-    ${s.min?`<div class="tiny muted" style="margin-top:2px">${s.min} min total</div>`:''}${stepsHTML(s)}${purposeHTML(s)}${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
+    ${s.min?`<div class="tiny muted" style="margin-top:2px">${s.min} min total</div>`:''}${stepsHTML(s)}${progressHTML(s,d)}${purposeHTML(s)}${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
     <div class="st">${status}</div>${!auto&&!manual?effortHTML(s,d):''}${auto&&manual?.status!=='skip'?reviewHTML(s,auto,manual,d):''}
     <div class="row wrap" style="margin-top:8px;gap:6px">${!auto&&!manual&&(()=>{try{return stepsFor(s).some(o=>o.t>0)}catch(e){return false}})()?`<button class="btn sm" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:700" data-a="play" data-i="${i}">▶ Start workout</button>`:''}<button class="btn sm ok" data-a="done" data-i="${i}">Done</button><button class="btn sm" data-a="skip" data-i="${i}">Skip</button><button class="btn sm" data-a="note" data-i="${i}">RPE / note</button>${manual?`<button class="btn sm" data-a="clear" data-i="${i}">Clear</button>`:''}</div></div>`;
   });
