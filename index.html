@@ -140,12 +140,30 @@ const DEFAULTS={ftp:200,ftpSource:'provisional (HR-derived, untested)',thrPace:4
 
 // ── state ──
 let S={settings:{...DEFAULTS},logs:{},fits:{},actuals:{},imported:{days:{},workouts:{}},updated:0};
-let weekCache={};
+var weekCache={};
 let W={days:{},workouts:{},calls:null,cal:null}, IV=[], meta={whoop_connected:false,synced_at:null,remote:false,err:null};
 let view='today', curDate=iso(new Date()), weekStart=null, msg='';
 function key(){try{return localStorage.getItem('703-key')||''}catch(e){return ''}}
 function lsGet(k){try{return localStorage.getItem(k)||''}catch(e){return ''}}
-function load(){try{const d=localStorage.getItem(SK);if(d){const p=JSON.parse(d);S={...S,...p,settings:{...DEFAULTS,...(p.settings||{})}}}}catch(e){}}
+function load(){let had=false;try{const d=localStorage.getItem(SK);if(d){const p=JSON.parse(d);S={...S,...p,settings:{...DEFAULTS,...(p.settings||{})}};had=true}}catch(e){} ensureLog(had)}
+// Targets in force on each day. A change to FTP, threshold pace, CSS or LTHR applies from the day it is made,
+// so earlier sessions stay graded against the targets they were actually done to.
+const CORE=['ftp','thrPace','css','lthr'];
+const coreOf=o=>{const c={};CORE.forEach(k=>c[k]=o[k]);return c};
+function ensureLog(had){
+  if(S.setLog&&S.setLog.length) return;
+  const BASE={ftp:194,thrPace:472,css:96,lthr:170}; // in force from Nov 2026 until this log began (Dec 11 2026)
+  S.setLog=[{from:'2000-01-01',...(had?BASE:coreOf(S.settings))}];
+  if(had) noteSettings(); // a change made before this version loaded counts from today
+}
+function noteSettings(){
+  const L=S.setLog, today=iso(new Date()), cur=coreOf(S.settings), last=L[L.length-1];
+  if(CORE.every(k=>last[k]===cur[k])) return;
+  if(last.from===today) Object.assign(last,cur); else L.push({from:today,...cur});
+  if(L.length>1&&CORE.every(k=>L[L.length-1][k]===L[L.length-2][k])) L.pop();
+  weekCache={};
+}
+function settingsOn(d){const L=S.setLog||[];let e=L[0];for(const x of L){if(x.from<=d)e=x;else break}return e?{...S.settings,...coreOf(e)}:S.settings}
 function save(){S.updated=Date.now();try{localStorage.setItem(SK,JSON.stringify(S))}catch(e){}}
 // Where the app lives on GitHub Pages: https://<owner>.github.io/<repo>/
 const GH=(()=>{const h=location.hostname;if(!h.endsWith('.github.io'))return null;const owner=h.split('.')[0];const repo=location.pathname.split('/').filter(Boolean)[0]||'';
@@ -249,12 +267,12 @@ function tripOn(d){const c=W.cal;if(!c)return null;const ign=S.settings.ignoreTr
 const udaOn=d=>W.cal&&W.cal.uda?W.cal.uda[d]||null:null;
 const isRaceS=s=>/^RACE/.test(s.title)||s.test==='race'||s.test==='oly';
 function asRun(s,st){const t=T(st);const m=Math.max(20,Math.min(s.key?85:60,Math.round(s.min*0.6/5)*5));
-  return {type:'run',title:`Run ${m} (swapped from bike)`,min:m,key:s.key,intensity:s.intensity,swapped:true,
+  return {type:'run',title:`Run ${m} (swapped from bike)`,min:m,key:s.key,intensity:s.intensity,swapped:true,st:s.st||st,
     detail:s.intensity?`Bike session swapped while away. Same idea on foot: warm up, then the hard parts at ${t.thr()} (about the same total hard minutes), easy jog between.`:`Bike session swapped while away. Easy ${t.easy()}.`}}
 function weekPlan(mon){
   const key=mon+'|'+S.settings.ftp+'|'+S.settings.thrPace+'|'+(S.settings.ignoreTrips||[]).join(',');if(weekCache[key])return weekCache[key];
   const st=S.settings; const days=[0,1,2,3,4,5,6].map(i=>addDays(mon,i)); const P={};
-  days.forEach(d=>P[d]={sessions:baseSessions(d,st).map(x=>({...x})),notes:[]});
+  days.forEach(d=>{const sd=settingsOn(d);P[d]={sessions:baseSessions(d,sd).map(x=>({...x,st:sd})),notes:[]}});
   const canHost=(d,s)=>!udaOn(d)&&!(tripOn(d)&&(s.type==='bike'||s.type==='brick'));
   // away: bike → move (key) or run (non-key); strength → bodyweight; swim → only if there's a pool
   days.forEach(d=>{const t=tripOn(d);if(!t)return;P[d].notes.push(`Away: ${t.title}.`);
@@ -296,8 +314,10 @@ function pushTrend(date,kind){
   const hits=[];
   for(let d=date,k=0;k<35&&hits.length<3;d=addDays(d,-1),k++){
     for(const {s,auto,manual} of matchDay(d)){
-      if(!auto||!s.key||s.test||s.type!==kind||!ANALYZE.goalOf(s,S.settings).reps.length) continue;
-      let a=null;try{a=ANALYZE.analyze(s,auto,streamOf(auto),S.settings,manual||null)}catch(e){}
+      if(!auto||!s.key||s.test||s.type!==kind||!ANALYZE.goalOf(s,s.st||S.settings).reps.length) continue;
+      let a=null;try{a=ANALYZE.analyze(s,auto,streamOf(auto),s.st||S.settings,manual||null)}catch(e){}
+      const sx=s.st||S.settings, r=ANALYZE.goalOf(s,sx).reps.find(x=>kind==='run'?x.unit==='pace':x.unit==='w'), hs=streamOf(auto);
+      if(!r||((r.unit==='w'?((r.lo+r.hi)/2)/sx.ftp:sx.thrPace/((r.lo+r.hi)/2))<0.85)||!hs||!hs.hr||!hs.hr.some(v=>v>0)) continue; // race-power reps and files with no heart rate can't show it
       if(a&&a.bits.some(b=>b.startsWith('✓')||b.startsWith('⚠'))) hits.push(!!a.push);
     }
   }
@@ -311,8 +331,8 @@ function pushTrend(date,kind){
 function lastPushOf(date,kind){
   for(let d=addDays(date,-1),k=0;k<21;d=addDays(d,-1),k++)
     for(const {s,auto,manual} of matchDay(d)){
-      if(!auto||!s.key||s.test||s.type!==kind||!ANALYZE.goalOf(s,S.settings).reps.length) continue;
-      let a=null;try{a=ANALYZE.analyze(s,auto,streamOf(auto),S.settings,manual||null)}catch(e){}
+      if(!auto||!s.key||s.test||s.type!==kind||!ANALYZE.goalOf(s,s.st||S.settings).reps.length) continue;
+      let a=null;try{a=ANALYZE.analyze(s,auto,streamOf(auto),s.st||S.settings,manual||null)}catch(e){}
       if(a&&a.bits.some(b=>b.startsWith('✓')||b.startsWith('⚠'))) return {push:!!a.push,warn:a.bits.some(b=>b.startsWith('⚠')),date:d};
     }
   return null;
@@ -322,7 +342,7 @@ function lastPushOf(date,kind){
 const clock=m=>`${Math.floor(m/60)}:${String(Math.round(m%60)).padStart(2,'0')}`;
 function stepsFor(s){
   if(!window.ANALYZE||s.type==='rest') return [];
-  const st=S.settings, g=ANALYZE.goalOf(s,st), d=s.detail||'', T0=s.min||0, out=[], mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
+  const st=s.st||S.settings, g=ANALYZE.goalOf(s,st), d=s.detail||'', T0=s.min||0, out=[], mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
   if(s.type==='strength'||s.type==='swim') return d.split(/\s*·\s*|\.\s+/).filter(Boolean).map(x=>({a:x.replace(/\.$/,'')}));
   if(s.test) return d.split(/\.\s+/).filter(Boolean).map(x=>({a:x.replace(/\.$/,'')}));
   const isRun=s.type==='run';
@@ -404,7 +424,7 @@ function plTick(){
 }
 // Workout profile: one block per step, height = intensity, filled up to now, white line = where you are.
 function plIntensity(o){
-  const st=S.settings, x=o.x||'';
+  const st=(PL&&PL.s&&PL.s.st)||S.settings, x=o.x||'';
   const w=/ERG (\d+) W/.exec(x); if(w) return +w[1]/st.ftp;
   const r=/(\d+)–(\d+) W/.exec(x); if(r) return (+r[1]+ +r[2])/2/st.ftp;
   const p=/(\d+):(\d\d)\/mi/.exec(x); if(p&&!/–/.test(x.split(',')[0])) return st.thrPace/((+p[1])*60+ +p[2]);
@@ -456,7 +476,7 @@ document.addEventListener('visibilitychange',()=>{ if(PL&&document.visibilitySta
 function plResume(){ try{const r=JSON.parse(localStorage.getItem('703-player')||'null'); if(r&&Date.now()-r.start<6*3600e3) plStart(r.d,r.i,r);}catch(e){} }
 function purposeOf(s){
   if(!window.ANALYZE) return null;
-  const st=S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
+  const st=s.st||S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
   if(s.test) return 'Test: sets the targets for the next block. All-out but evenly paced.';
   if(s.type==='strength') return 'Strength: durability and injury-proofing. Controlled reps, 2–3 short of failure.';
   if(s.type==='rest') return null;
@@ -481,7 +501,7 @@ function purposeOf(s){
 }
 // Progress vs the last session of the same kind: minutes at the target and the target itself.
 function workOf(s){
-  const st=S.settings, g=ANALYZE.goalOf(s,st), r=g.reps.find(x=>s.type==='run'?x.unit==='pace':x.unit==='w'); if(!r) return null;
+  const st=s.st||S.settings, g=ANALYZE.goalOf(s,st), r=g.reps.find(x=>s.type==='run'?x.unit==='pace':x.unit==='w'); if(!r) return null;
   const mid=(r.lo+r.hi)/2, k=r.unit==='w'?mid/st.ftp:st.thrPace/mid;
   const kind=r.unit==='w'?(k>=1.06?'VO2max':k>=0.95?'threshold':k>=0.84?'sweet spot':'race power'):(k>=1.02?'5K pace':k>=0.98?'threshold pace':'controlled threshold');
   return {kind,min:r.n*r.sec/60,rep:r.sec/60,tgt:r.unit==='w'?`${r.lo}–${r.hi} W`:ANALYZE.pace(1609.344/mid)};
@@ -506,7 +526,7 @@ function progressHTML(s,d){
 function purposeHTML(s){let t=null;try{t=purposeOf(s)}catch(e){};return t?`<div class="tiny" style="margin-top:5px;opacity:.85">ⓘ ${esc(t)}</div>`:'';}
 function effortGuide(s,d){
   if(!window.ANALYZE||s.type==='rest'||s.type==='strength'||s.type==='swim') return null;
-  const st=S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
+  const st=s.st||S.settings, g=ANALYZE.goalOf(s,st), mm=x=>ANALYZE.pace(1609.344/x).replace('/mi','');
   const zone=d<=iso(new Date())?rulesFor(d).zone:'NONE';
   if(s.test) return {kind:'test',text:'Test: maximal, but paced evenly. Start controlled, finish with nothing left.'};
   const reps=g.reps.filter(r=>(s.type==='run'||s.type==='brick')?r.unit==='pace':r.unit==='w');
@@ -541,7 +561,7 @@ function effortHTML(s,d){
 function reviewHTML(s,c){
   if(!window.ANALYZE) return '';
   const stream=streamOf(c);
-  let a; try{a=ANALYZE.analyze(s,c,stream,S.settings,arguments[2]||null)}catch(e){return ''}
+  let a; try{a=ANALYZE.analyze(s,c,stream,s.st||S.settings,arguments[2]||null)}catch(e){return ''}
   if(a&&a.push&&arguments[3]){const t=pushTrend(arguments[3],a.push.kind);if(t)a.bits.push(t)}
   if(!a||!a.bits.length) return '';
   const col=a.bits.some(b=>b.startsWith('⚠'))?'var(--amber)':a.push?'#60a5fa':'var(--green,#4ade80)';
@@ -713,7 +733,7 @@ function vSetup(){
   ${GH?`<div class="tiny faint" style="margin-top:6px">Whoop redirect URL to register: ${esc(GH.redirect)}</div>`:''}</div>
   <div class="card"><h3>Thresholds <span class="tiny faint">${esc(st.ftpSource||'')}</span></h3><div class="grid3">
   ${[['ftp','FTP (W)'],['thrPaceTxt','Threshold pace (/mi)'],['cssTxt','CSS (/100 m)'],['lthr','LTHR (bpm)'],['rhr','Resting HR'],['hrmaxBike','Max HR bike'],['hrmaxRun','Max HR run']].map(([k,l])=>`<label class="tiny muted">${l}<input data-set="${k}" value="${k==='thrPaceTxt'?mmss(st.thrPace):k==='cssTxt'?mmss(st.css):st[k]}"></label>`).join('')}</div>
-  <div class="tiny muted" style="margin-top:6px">Every target in the plan is computed from these. After the 5K, threshold pace ≈ 5K pace + 20–25 s/mi.</div></div>
+  <div class="tiny muted" style="margin-top:6px">Every target in the plan is computed from these. A change applies from today on; earlier sessions keep the targets they were done to.${(S.setLog||[]).length>1?` Last change: ${fd(S.setLog[S.setLog.length-1].from)}.`:''}</div></div>
   <div class="card"><h3>Workout voice</h3>${(()=>{const vs=plVoices();if(!vs.length)return '<div class="small muted">Voices are still loading; reopen Setup in a moment.</div>';const cur=plVoice();
     return `<label class="tiny muted">Voice<select data-voice style="width:100%;margin-top:4px">${vs.map(v=>`<option value="${esc(v.name)}" ${cur&&cur.name===v.name?'selected':''}>${esc(v.name)}${/premium|enhanced/i.test(v.name+v.voiceURI)?' ★':''} · ${esc(v.lang)}</option>`).join('')}</select></label>
     <label class="tiny muted" style="display:block;margin-top:8px">Speed<select data-vrate style="width:100%;margin-top:4px">${[[0.9,'Relaxed'],[1,'Normal'],[1.1,'Brisk']].map(([r,l])=>`<option value="${r}" ${(+(S.settings.voiceRate||1))===r?'selected':''}>${l}</option>`).join('')}</select></label>
@@ -731,6 +751,7 @@ function summaryText(n=28){
   out.push(`70.3 Ready summary, ${start} to ${end} (exported ${new Date().toLocaleString()})`);
   out.push(`Race: IRONMAN 70.3 NC, Oct 16 2027, target 5:30. Block now: ${b?b.name+' ('+b.id+')':'–'}.`);
   out.push(`Settings: FTP ${st.ftp} W (${st.ftpSource||'–'}), threshold pace ${ANALYZE.pace(1609.344/st.thrPace)}, CSS ${st.css} s/100m, LTHR ${st.lthr}, resting HR ${st.rhr}, max HR bike ${st.hrmaxBike} / run ${st.hrmaxRun}.`);
+  if((S.setLog||[]).length>1) out.push('Settings changes: '+S.setLog.slice(1).map((e,i)=>{const p=S.setLog[i];const ch=[];if(e.ftp!==p.ftp)ch.push(`FTP ${p.ftp}→${e.ftp} W`);if(e.thrPace!==p.thrPace)ch.push(`threshold pace ${ANALYZE.pace(1609.344/p.thrPace)}→${ANALYZE.pace(1609.344/e.thrPace)}`);if(e.lthr!==p.lthr)ch.push(`LTHR ${p.lthr}→${e.lthr}`);if(e.css!==p.css)ch.push(`CSS ${p.css}→${e.css}`);return `${e.from}: ${ch.join(', ')}`}).join(' · ')+'. Sessions are graded against the targets in force on their day.');
   const now=at(end), then=at(addDays(end,-28));
   if(now) out.push(`Load (hrTSS model): fitness ${f1(now.ctl)}, fatigue ${f1(now.atl)}, form ${f1(now.ctl-now.atl)}${then?`; 4 weeks ago fitness ${f1(then.ctl)}, fatigue ${f1(then.atl)}`:''}.`);
   const wk=[];for(let m=mondayOf(start);m<=end;m=addDays(m,7)){let t=0;for(let i=0;i<7;i++){const p=at(addDays(m,i));if(p)t+=p.load}wk.push(`${m}: ${r0(t)}`)}
@@ -750,7 +771,7 @@ function summaryText(n=28){
       let line=`  - ${s.title} (${s.min||'–'} min): `;
       if(manual?.status==='skip') line+=`SKIPPED${manual.note?' ('+manual.note+')':''}`;
       else if(auto){line+=`done${early?' on '+dayName(early):late?' late, on '+dayName(late):''} [${auto.src}] ${r0(auto.min)} min, HR ${r0(auto.hr)}${auto.np?', NP '+r0(auto.np)+' W':''}`;
-        try{const a=ANALYZE.analyze(s,auto,streamOf(auto),st);if(a&&a.bits.length)line+=` → ${a.head}: ${a.bits.join(' | ')}`}catch(e){}}
+        try{const a=ANALYZE.analyze(s,auto,streamOf(auto),s.st||st,manual||null);if(a&&a.bits.length)line+=` → ${a.head}: ${a.bits.join(' | ')}`}catch(e){}}
       else if(manual?.status==='done') line+='marked done (no recording)';
       else line+=d<end?'MISSED':'not yet';
       if(manual?.rpe) line+=`, RPE ${manual.rpe}`; if(manual?.note&&manual.status!=='skip') line+=`, note: ${manual.note}`;
@@ -791,7 +812,7 @@ document.addEventListener('click',async e=>{
   else if(a==='fit'){document.getElementById('fit-file').click();return}
   else if(a==='csv'){document.getElementById('csv-file').click();return}
   else if(a==='import'){document.getElementById('json-file').click();return}
-  else if(a==='setftp'){const f=S.fits[el.dataset.d][+el.dataset.j];const ftp=Math.round(f.b20*0.95);S.settings.ftp=ftp;S.settings.ftpSource='tested '+el.dataset.d;
+  else if(a==='setftp'){const f=S.fits[el.dataset.d][+el.dataset.j];const ftp=Math.round(f.b20*0.95);S.settings.ftp=ftp;S.settings.ftpSource='tested '+el.dataset.d;noteSettings();
     const near=p=>Math.abs(daysBetween(p.date,el.dataset.d))<=3; const p=PREDS.find(p=>p.kind==='W'&&near(p));if(p)S.actuals[p.id]=ftp; const hp=PREDS.find(p=>p.kind==='bpm'&&near(p));if(hp&&f.maxHR)S.actuals[hp.id]=f.maxHR; save()}
   else if(a==='delfit'){S.fits[el.dataset.d].splice(+el.dataset.j,1);if(!S.fits[el.dataset.d].length)delete S.fits[el.dataset.d];save()}
   else if(a==='savekey'){try{localStorage.setItem('703-key',document.getElementById('k').value.trim());localStorage.setItem('703-cid',document.getElementById('cid').value.trim())}catch(e){}msg='Saved';await pull();return}
@@ -812,7 +833,7 @@ document.addEventListener('change',e=>{
   if(t.dataset.pred){const p=PREDS.find(x=>x.id===t.dataset.pred);const v=parseVal(p.kind,t.value);if(v==null)delete S.actuals[p.id];else S.actuals[p.id]=v;save();render()}
   if(t.dataset.voice!==undefined){S.settings.voice=t.value;save();plSay('Rep 2 of 3. Set ERG to 155 watts. 12 minutes.',true);return}
   if(t.dataset.vrate!==undefined){S.settings.voiceRate=+t.value;save();plSay('Rep 2 of 3. Set ERG to 155 watts.',true);return}
-  if(t.dataset.set){const k=t.dataset.set;if(k==='thrPaceTxt'){const v=parseVal('pace',t.value);if(v)S.settings.thrPace=v}else if(k==='cssTxt'){const v=parseVal('css',t.value);if(v)S.settings.css=v}else{const v=parseFloat(t.value);if(!isNaN(v)){S.settings[k]=v;if(k==='ftp')S.settings.ftpSource='entered manually'}}save();render()}
+  if(t.dataset.set){const k=t.dataset.set;if(k==='thrPaceTxt'){const v=parseVal('pace',t.value);if(v)S.settings.thrPace=v}else if(k==='cssTxt'){const v=parseVal('css',t.value);if(v)S.settings.css=v}else{const v=parseFloat(t.value);if(!isNaN(v)){S.settings[k]=v;if(k==='ftp')S.settings.ftpSource='entered manually'}}noteSettings();save();render()}
 });
 document.getElementById('fit-file').addEventListener('change',async e=>{
   for(const f of e.target.files){try{const buf=await f.arrayBuffer();const s=summarizeFIT(parseFIT(buf),S.settings.ftp);if(!s){alert(f.name+': no records');continue}
@@ -828,7 +849,7 @@ document.getElementById('csv-file').addEventListener('change',async e=>{
     else if(rows[0]&&'Activity name' in rows[0]){rows.forEach((r,i)=>{const st=r['Workout start time'];if(!st)return;const id='csv-'+st+'-'+r['Activity name'];S.imported.workouts[id]={id,date:st.slice(0,10),start:st,sport:r['Activity name'],min:+r['Duration (min)']||0,avg_hr:+r['Average HR (bpm)']||null,max_hr:+r['Max HR (bpm)']||null};nw++})}}
   e.target.value='';msg=`Imported ${nd} days, ${nw} workouts`;save();render();
 });
-document.getElementById('json-file').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(confirm('Replace app data with this backup?')){S={...S,...d,settings:{...DEFAULTS,...(d.settings||{})}};save();render()}}catch(err){alert('Invalid backup file')}e.target.value=''});
+document.getElementById('json-file').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(confirm('Replace app data with this backup?')){S={...S,...d,settings:{...DEFAULTS,...(d.settings||{})}};ensureLog(true);weekCache={};save();render()}}catch(err){alert('Invalid backup file')}e.target.value=''});
 load(); render(); pull(); plResume();
 // A home-screen app that comes back from the background keeps the old page: check for new data then
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastPull>60000)pull()});
