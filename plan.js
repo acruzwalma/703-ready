@@ -5,8 +5,8 @@
 const BLOCKS=[
  {id:'recover',name:'Recover',start:'2026-10-18',end:'2026-11-01',focus:'Two easy weeks after the race. Nothing hard.'},
  {id:'b1',name:'B1 Test + base',start:'2026-11-02',end:'2026-11-29',focus:'Three field tests set every target (no pool until late May, so no swim test). Saturdays introduce sweet spot.'},
- {id:'b2',name:'B2 Aero + threshold',start:'2026-11-30',end:'2027-01-03',focus:'Clip-ons and a fit in early December, then every bike session in position. Threshold builds to 2 × 20.'},
- {id:'b3',name:'B3 Run speed',start:'2027-01-04',end:'2027-02-28',focus:'The run is the biggest gap. Wednesdays carry 5K-pace and threshold work; bike holds threshold.'},
+ {id:'b2',name:'B2 Aero + threshold',start:'2026-11-30',end:'2027-01-03',focus:'Clip-ons and a fit in early December, then every bike session in position. Threshold builds to 2 × 20. From Dec 15, one session a week goes above threshold (VO2max bike or 5K-pace run).'},
+ {id:'b3',name:'B3 Run speed',start:'2027-01-04',end:'2027-02-28',focus:'The run is the biggest gap. Thursdays alternate 5K-pace and threshold runs; the bike alternates threshold and VO2max, so each build week has one session above threshold.'},
  {id:'g1',name:'Gate 1 block',start:'2027-03-01',end:'2027-03-28',focus:'Retest week Mar 15–21 (FTP, 5K, durability). Gate 1: FTP ≥ 212 W and 5K ≤ 22:30 keep 5:30 live.'},
  {id:'b4',name:'B4 Race-specific',start:'2027-03-29',end:'2027-05-23',focus:'Race-power blocks with a run off the bike every Saturday. Pinehurst International on Saturday Apr 10.'},
  {id:'hold',name:'Hold + Gate 2',start:'2027-05-24',end:'2027-07-04',focus:'Hold the load through graduation. The pool reopens Memorial Day weekend: CSS test May 31, then a weekly swim. Gate 2 tests Jun 22 and Jun 26.'},
@@ -49,6 +49,8 @@ function T(st){ // target text helpers from settings
 const S=(type,title,min,detail,o={})=>Object.assign({type,title,min,detail},o);
 function bikeTh(t,n,reps,lo,hi,min=45,rest){return S('bike',`Bike ${min}: ${reps}`,min,`Warm up 10 min. ${reps} at ${t.W(lo,hi)}${rest?', '+rest+' easy between':''}. Cool down.`,{key:true,intensity:true})}
 function sat90(t,blocks,runOff,min=90){return S('bike',`Bike ${min}: ${blocks} race power`,min,`Steady Zone 2 (${t.Z2()}) with ${blocks} at ${t.RP()}. In the aero position from December.${runOff?` Then run ${runOff} min at ${t.rp()}.`:''}`,{key:true,intensity:true,brick:!!runOff})}
+// VO2max: short reps well above threshold (the only bike work that reaches Whoop Zone 5). One a week at most, alternating with the 5K-pace run.
+function bikeVO2(t,reps,lo,hi,min=50){return S('bike',`Bike ${min}: ${reps} VO2max`,min,`Warm up 15 min, the final 2 min building to hard. ${reps} at ${t.W(lo,hi)}, 3 min easy between. Cool down.`,{key:true,intensity:true,vo2:true})}
 const STR_A=S('strength','Strength A',40,'Trap-bar deadlift 4×5 @ 80–85% 1RM · RFE split squat 3×6–8/leg · eccentric step-down 3×10/leg (3 s down) · seated calf raise 3×12–15 · Copenhagen plank 3×20–30 s');
 const STR_B=S('strength','Strength B',20,'Hip thrust 3×8–12 · single-leg RDL 3×8/leg · lateral band walk 3×15 · Pallof press 3×10 · side plank 3×30–45 s · swim dryland: band pull-aparts 2×15, straight-arm band pulldowns 2×12');
 const REST=S('rest','Rest',0,'Off.');
@@ -107,15 +109,15 @@ function templateFor(date,st){
     return [[REST],[pick(tue)],[pick(wed)],[STR_A],[easyRun(t,30,true)],[pick(sat)||S('bike','Bike 90 Zone 2',90,t.Z2())],[pick(sun)||longRun(t,65),STR_B]][dow].filter(Boolean);
   }
   case 'b2': {
-    const tue=[bikeTh(t,0,'3 × 10 min',0.95,1.0,45,'3 min'),bikeTh(t,0,'2 × 15 min',0.95,1.0,45,'4 min'),bikeTh(t,0,'3 × 12 min',0.95,1.0,50,'3 min'),bikeTh(t,0,'2 × 20 min',0.95,1.0,55,'5 min'),S('bike','Bike 45 easy',45,`Zone 2, ${t.Z2()}.`)];
-    const wed=[runQ(t,'thr8'),runQ(t,'thr46'),runQ(t,'thr10'),runQ(t,'thr215'),easyRun(t,40,true)];
+    const tue=[bikeTh(t,0,'3 × 10 min',0.95,1.0,45,'3 min'),bikeTh(t,0,'2 × 15 min',0.95,1.0,45,'4 min'),bikeVO2(t,'5 × 3 min',1.10,1.15,50),bikeTh(t,0,'2 × 20 min',0.95,1.0,55,'5 min'),S('bike','Bike 45 easy',45,`Zone 2, ${t.Z2()}.`)];
+    const wed=[runQ(t,'thr8'),runQ(t,'thr46'),runQ(t,'thr10'),runQ(t,'vo5'),easyRun(t,40,true)];
     const sat=[sat90(t,'3 × 12 min'),sat90(t,'3 × 15 min'),sat90(t,'2 × 20 min'),sat90(t,'2 × 25 min'),S('bike','Bike 75 Zone 2',75,`${t.Z2()}, in position.`)];
     const sun=[65,70,75,80,60];
     return [[REST],[pick(tue)],[pick(wed)],[STR_A],[easyRun(t,30,true)],[pick(sat)],[longRun(t,pick(sun)),STR_B]][dow];
   }
   case 'b3': {
-    const tue=[bikeTh(t,0,'2 × 20 min',0.95,1.0,50,'5 min'),bikeTh(t,0,'4 × 10 min',1.0,1.03,50,'3 min'),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45: openers',45,`Zone 2 with 3 × 1 min at ${t.W(1.0,1.05)}.`),bikeTh(t,0,'3 × 15 min',0.97,1.02,55,'4 min'),bikeTh(t,0,'5 × 8 min',1.02,1.05,55,'3 min'),bikeTh(t,0,'2 × 25 min',0.95,0.98,60,'5 min'),S('bike','Bike 45 easy',45,`Zone 2, ${t.Z2()}.`)];
-    const wed=['vo5','thr8','vo6',null,'thr10','vo6','thr48',null];
+    const tue=[bikeTh(t,0,'2 × 20 min',0.95,1.0,50,'5 min'),bikeVO2(t,'6 × 3 min',1.10,1.15,55),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45: openers',45,`Zone 2 with 3 × 1 min at ${t.W(1.0,1.05)}.`),bikeTh(t,0,'3 × 15 min',0.97,1.02,55,'4 min'),bikeVO2(t,'5 × 4 min',1.08,1.13,55),bikeTh(t,0,'2 × 25 min',0.95,0.98,60,'5 min'),S('bike','Bike 45 easy',45,`Zone 2, ${t.Z2()}.`)];
+    const wed=['vo5','thr8','vo6',null,'thr10','thr48','vo6',null];
     const sat=[sat90(t,'2 × 20 min',10),sat90(t,'2 × 20 min',10),sat90(t,'2 × 25 min',10),S('bike','Bike 75 Zone 2',75,t.Z2()),sat90(t,'2 × 25 min',15),sat90(t,'3 × 20 min',15),sat90(t,'2 × 30 min',15),S('bike','Bike 75 Zone 2',75,t.Z2())];
     const sun=[70,75,80,60,80,85,85,60];
     const w=pick(wed);
@@ -124,11 +126,11 @@ function templateFor(date,st){
   case 'g1': {
     if(wk===2) return [[REST],[S('bike','Bike 45: openers',45,`Zone 2 with 3 × 1 min at ${t.W(1.0,1.05)}.`)],[easyRun(t,30,true)],[S('strength','Light strength',30,'Half of Strength A, no heavy deadlift.')],[REST],[],[]][dow];
     if(wk===3) return [[REST],[S('bike','Bike 45 easy',45,t.Z2())],[easyRun(t,35)],[STR_A],[REST],[S('bike','Bike 75 Zone 2',75,t.Z2())],[easyRun(t,60)]][dow];
-    const tue=[bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),bikeTh(t,0,'3 × 12 min',1.0,1.03,50,'3 min')];
+    const tue=[bikeVO2(t,'5 × 4 min',1.08,1.13,55),bikeTh(t,0,'3 × 12 min',1.0,1.03,50,'3 min')];
     return [[REST],[pick(tue)],[runQ(t,wk?'vo6':'thr48')],[STR_A],[easyRun(t,35,true)],[sat90(t,'2 × 30 min',15)],[longRun(t,wk?80:85),STR_B]][dow];
   }
   case 'b4': {
-    const tue=[bikeTh(t,0,'2 × 20 min',0.95,1.0,50,'5 min'),S('bike','Bike 50: over-unders',50,`3 sets of 4 × (2 min at ${t.W(1.03,1.07)} / 2 min at ${t.W(0.88,0.92)}), 4 min easy between sets.`,{key:true,intensity:true}),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45 easy',45,t.Z2()),bikeTh(t,0,'3 × 15 min',0.98,1.02,55,'4 min'),S('bike','Bike 50: over-unders',50,`3 sets of 4 × (2 min at ${t.W(1.03,1.07)} / 2 min at ${t.W(0.88,0.92)}).`,{key:true,intensity:true}),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45: openers',45,`Zone 2 with 4 × 1 min at ${t.W(1.0,1.05)}.`)];
+    const tue=[bikeTh(t,0,'2 × 20 min',0.95,1.0,50,'5 min'),S('bike','Bike 50: over-unders',50,`3 sets of 4 × (2 min at ${t.W(1.03,1.07)} / 2 min at ${t.W(0.88,0.92)}), 4 min easy between sets.`,{key:true,intensity:true}),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45 easy',45,t.Z2()),bikeVO2(t,'5 × 4 min',1.08,1.13,55),S('bike','Bike 50: over-unders',50,`3 sets of 4 × (2 min at ${t.W(1.03,1.07)} / 2 min at ${t.W(0.88,0.92)}).`,{key:true,intensity:true}),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45: openers',45,`Zone 2 with 4 × 1 min at ${t.W(1.0,1.05)}.`)];
     const wed=['hm215','thr55','thr312',null,'hm220','thr64','thr312',null];
     const sat=[sat90(t,'2 × 30 min',15),sat90(t,'2 × 30 min',15),sat90(t,'3 × 25 min',15),S('bike','Bike 75 Zone 2',75,t.Z2()),sat90(t,'2 × 35 min',20,105),sat90(t,'3 × 25 min',20,105),sat90(t,'2 × 40 min',20,110),null];
     const sun=[[80,20],[85,0],[90,20],[60,0],[90,25],[90,0],[90,30],[60,0]];
@@ -137,7 +139,7 @@ function templateFor(date,st){
   }
   case 'hold': {
     const vol=wk===5?0.75:1; const mn=x=>Math.round(x*vol/5)*5;
-    const tue=[bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),bikeTh(t,0,'3 × 15 min',0.98,1.02,55,'4 min'),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45 easy',45,t.Z2()),null,S('bike','Bike 45 easy',45,t.Z2())];
+    const tue=[bikeVO2(t,'5 × 4 min',1.08,1.13,55),bikeTh(t,0,'3 × 15 min',0.98,1.02,55,'4 min'),bikeTh(t,0,'2 × 20 min',0.97,1.02,50,'5 min'),S('bike','Bike 45 easy',45,t.Z2()),null,S('bike','Bike 45 easy',45,t.Z2())];
     const wed=['hm220','thr55','thr312',null,'thr64',null];
     const w=pick(wed);
     return [[wk>=2?swimCSS(t,40):REST],[pick(tue)||S('bike','Bike 45 easy',45,t.Z2())],[w?runQ(t,w,45):easyRun(t,mn(40),true)],[STR_A],[easyRun(t,mn(35),true)],[wk===3?S('bike','Bike 75 Zone 2',75,t.Z2()):sat90(t,wk===5?'2 × 20 min':'2 × 35 min',20,wk===5?75:105)],[longRun(t,mn(90),wk===3||wk===5?0:25),STR_B]][dow];

@@ -37,7 +37,8 @@ function np(w,dt){const k=Math.max(1,Math.round(30/dt));const r=[];let s=0;for(l
 // Heart rate over the last third of each rep (HR lags, so the end of the rep is what counts), and what
 // that intensity usually costs: ~93% of LTHR at threshold, ~87% at sweet spot / tempo.
 function repHR(H,ws,len){const v=[];for(const w of ws){const a=w.i+Math.floor(len*2/3),b=w.i+len;for(let i=a;i<b&&i<H.length;i++)if(H[i]>0)v.push(H[i])}return v.length?v.reduce((x,y)=>x+y,0)/v.length:null}
-function expectedHR(intensity,lthr){return intensity>=0.95?0.93*lthr:intensity>=0.85?0.87*lthr:null}
+function expectedHR(intensity,lthr){return intensity>=1.04?0.95*lthr:intensity>=0.95?0.93*lthr:intensity>=0.85?0.87*lthr:null} // ≥1.04 = VO2max / 5K-pace reps
+function repPeakHR(H,ws,len){let pk=0;for(const w of ws)for(let i=w.i;i<w.i+len+2&&i<H.length;i++)if(H[i]>pk)pk=H[i];return pk||null}
 function analyze(s,c,stream,st,ctx){
   if(!s||!c) return null;
   const g=goalOf(s,st), out={ok:true,bits:[],head:''}; const bad=t=>{out.ok=false;out.bits.push('⚠ '+t)}, good=t=>out.bits.push('✓ '+t), info=t=>out.bits.push(t);
@@ -79,6 +80,7 @@ function analyze(s,c,stream,st,ctx){
           if(ex&&hr&&hr<ex-3){out.push={kind:'bike'};out.bits.push(`↑ Room to push: HR only ${Math.round(hr)} at the end of the reps (this effort usually brings you to ~${Math.round(ex)}). Next time ride the top of the range, ${r.hi} W.`);} }
         else if(under) bad(`${lbl}: ${vals.join(', ')} W, ${under} under ${r.lo} W`);
         else bad(`${lbl}: ${vals.join(', ')} W, ${hot} over ${r.hi} W (harder than asked)`);
+        if(H&&ws.length&&((r.lo+r.hi)/2)/st.ftp>=1.06){const pk=repPeakHR(H,ws,len);if(pk)info(`Top HR in the reps: ${Math.round(pk)} (${pk>=st.lthr?'at or above':'below'} threshold HR ${st.lthr})`);}
       }
       if(g.steady){
         const mask=W.map((_,i)=>used.some(([a,b])=>i>=a&&i<b)); const rest=W.filter((v,i)=>!mask[i]&&v>20);
@@ -115,6 +117,7 @@ function analyze(s,c,stream,st,ctx){
         const len=Math.max(1,Math.round(r.sec/dt)); const ws=bestWindows(V,len,r.n); const ps=ws.map(w=>1609.344/w.v);
         const lbl=`${r.n} × ${r.sec>=60?r.sec/60+' min':r.sec+' s'}`, shown=ps.map(p=>mmss(p)).join(', ');
         const slow=ps.filter(p=>p>r.lo).length, fast=ps.filter(p=>p<r.hi).length;
+        if(H&&ws.length&&st.thrPace/((r.lo+r.hi)/2)>=1.04){const pk=repPeakHR(H,ws,len);if(pk)info(`Top HR in the reps: ${Math.round(pk)} (${pk>=st.lthr?'at or above':'below'} threshold HR ${st.lthr})`);}
         if(ws.length<r.n) bad(`${lbl}: only ${ws.length} found`);
         else if(!slow){
           const tgt=(r.lo+r.hi)/2, ex=expectedHR(st.thrPace/tgt,st.lthr)||0.87*st.lthr, hr=H?repHR(H,ws,len):null, fastest=Math.min(...ps);

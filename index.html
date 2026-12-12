@@ -103,8 +103,8 @@ details summary{cursor:pointer;color:var(--mut);font-size:12px;margin-top:6px}
 <input type="file" id="fit-file" accept=".fit,.FIT" multiple hidden>
 <input type="file" id="csv-file" accept=".csv" multiple hidden>
 <input type="file" id="json-file" accept=".json" hidden>
-<script src="plan.js?v=9"></script>
-<script src="fit.js?v=4"></script><script src="analyze.js?v=6"></script>
+<script src="plan.js?v=10"></script>
+<script src="fit.js?v=4"></script><script src="analyze.js?v=7"></script>
 <script>
 "use strict";
 const {BLOCKS,GATES,blockFor,sessionsFor:baseSessions,T,iso,addDays,daysBetween,D}=window.PLAN;
@@ -373,7 +373,7 @@ function plSay(txt,force){ if(!force&&PL&&PL.mute) return; try{const u=new Speec
 function plBeep(f=880,ms=150){ if(PL&&PL.mute) return; try{plAudio=plAudio||new (window.AudioContext||window.webkitAudioContext)();const o=plAudio.createOscillator(),g=plAudio.createGain();o.frequency.value=f;o.connect(g);g.connect(plAudio.destination);g.gain.value=.25;o.start();o.stop(plAudio.currentTime+ms/1000)}catch(e){} }
 function plSpeak(o){ // turn a step into something natural to hear
   let x=(o.x||'').replace(/\(ERG (\d+) W\)/,'').trim(), erg=/ERG (\d+) W/.exec(o.x||'');
-  x=x.replace(/(\d+)–(\d+)/g,'$1 to $2').replace(/ W\b/g,' watts').replace(/\/mi/g,' per mile').replace(/HR/g,'heart rate');
+  x=x.replace(/(\d+)–(\d+)/g,'$1 to $2').replace(/\s*→\s*/g,' to ').replace(/ W\b/g,' watts').replace(/\/mi/g,' per mile').replace(/HR/g,'heart rate');
   const dur=o.t%1?Math.round(o.t*60)+' seconds':Math.round(o.t)+(Math.round(o.t)===1?' minute':' minutes');
   return `${o.a}. ${erg?'Set ERG to '+erg[1]+' watts. ':x?x+'. ':''}${dur}.`;
 }
@@ -465,10 +465,11 @@ function purposeOf(s){
     const t=(run.lo+run.hi)/2, k=st.thrPace/t;
     if(k<0.98) return `Controlled threshold: deliberately ${Math.round(t-st.thrPace)} s/mi slower than your threshold (${mm(st.thrPace)}). Builds the engine with little fatigue. Should feel 6/10, comfortably hard. Don't run faster than ${mm(Math.max(st.thrPace,t-10))}/mi; faster turns it into a harder workout than planned.`;
     if(k<1.02) return `Threshold: the pace you could hold for about an hour. Should feel 7/10, hard but steady, with one more rep left in you. Don't run faster than ${mm(t-10)}/mi.`;
-    return `Speed (5K-pace reps): raises your ceiling. Should feel 8–9/10 by the last rep. Hit the pace; don't sprint.`;
+    return `VO2max (5K-pace reps): raises your ceiling. 8–9/10 by the last rep, breathing hard; this is the session that reaches Zone 4–5. Hit the pace; don't sprint.`;
   }
   if(bike){
     const k=((bike.lo+bike.hi)/2)/st.ftp;
+    if(k>=1.06) return `VO2max: short reps well above threshold. They raise your ceiling, which is what lets FTP keep climbing. 8–9/10 by the last rep, breathing hard; this is the session that reaches Zone 4–5. Recoveries are very easy on purpose.`;
     if(k>=0.95) return `Threshold: the power you could hold for about an hour. 7/10, hard but steady. Don't ride above ${Math.round(bike.hi*1.03)} W.`;
     if(k>=0.84) return `Sweet spot: the most FTP gain for the fatigue. 6–7/10, comfortably hard; you can say short sentences. Don't ride above ${Math.round(bike.hi*1.03)} W.`;
     return `Race power: practice the exact power you'll hold in October. Steady is the skill; don't drift above ${bike.hi} W.`;
@@ -482,7 +483,7 @@ function purposeOf(s){
 function workOf(s){
   const st=S.settings, g=ANALYZE.goalOf(s,st), r=g.reps.find(x=>s.type==='run'?x.unit==='pace':x.unit==='w'); if(!r) return null;
   const mid=(r.lo+r.hi)/2, k=r.unit==='w'?mid/st.ftp:st.thrPace/mid;
-  const kind=r.unit==='w'?(k>=0.95?'threshold':k>=0.84?'sweet spot':'race power'):(k>=1.02?'5K pace':k>=0.98?'threshold pace':'controlled threshold');
+  const kind=r.unit==='w'?(k>=1.06?'VO2max':k>=0.95?'threshold':k>=0.84?'sweet spot':'race power'):(k>=1.02?'5K pace':k>=0.98?'threshold pace':'controlled threshold');
   return {kind,min:r.n*r.sec/60,rep:r.sec/60,tgt:r.unit==='w'?`${r.lo}–${r.hi} W`:ANALYZE.pace(1609.344/mid)};
 }
 function progressHTML(s,d){
@@ -515,8 +516,12 @@ function effortGuide(s,d){
     return {kind:'hold',text:'Hold: easy effort. Don\'t push.'};
   }
   if(zone==='RED') return {kind:'hold',text:'Red day: follow the red-day rule above, no pushing.'};
-  if(zone==='AMBER') return {kind:'hold',text:'Amber day: hold at the bottom of the target. No pushing today.'};
-  const last=lastPushOf(d,s.type==='brick'?'bike':s.type), r=reps[0];
+  const r=reps[0], rmid=(r.lo+r.hi)/2, vo2=r.unit==='pace'?st.thrPace/rmid>=1.04:rmid/st.ftp>=1.06;
+  if(zone==='AMBER') return {kind:'hold',text:vo2?'Amber day: skip the hard reps. Do the same time easy and move this set to your next green day.':'Amber day: hold at the bottom of the target. No pushing today.'};
+  if(vo2) return {kind:'push',text:r.unit==='pace'
+    ?`Hard day. Run every rep at ${mm(rmid)}/mi, no faster than ${mm(rmid-8)}/mi. It should feel 8–9/10 by the last rep, with HR at or above ~${st.lthr} by rep 3. Jog the recoveries very easy.`
+    :`Hard day. Hold ${r.lo}–${r.hi} W on every rep. It should feel 8–9/10 by the last rep, with HR at or above ~${st.lthr} by rep 3. Spin the recoveries very easy. If you can't hold ${r.lo} W, stop the set there.`};
+  const last=lastPushOf(d,s.type==='brick'?'bike':s.type);
   const lastTxt=last?(last.push?` Your last one had room to push, so start rep 1 at the push target.`:last.warn?` Your last one missed the target, so start at the target and push only if rep 1 feels easy.`:''):'';
   if(r.unit==='pace'&&st.thrPace/((r.lo+r.hi)/2)<0.98){const t=(r.lo+r.hi)/2;return {kind:'hold',text:`Controlled: run ${mm(t)}/mi, and no faster than ${mm(Math.max(st.thrPace,t-10))}/mi even if it feels easy. This one is meant to be comfortably hard.${last&&last.push?' Your last one had room to push, so feeling easy is expected.':''}`};}
   if(r.unit==='pace'){
