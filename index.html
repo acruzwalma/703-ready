@@ -898,7 +898,7 @@ function lastThreshold(type){
 const EASYCAP=st=>Math.round(st.lthr*0.89);
 function fitCheck(){
   const st=S.settings, t=todayISO(), since=addDays(t,-28), out={}, lastCh=k=>{const L=S.setLog||[];for(let i=L.length-1;i>0;i--)if(L[i][k]!==L[i-1][k])return L[i].from;return null};
-  const get=type=>{const seen=new Set(),o=[];for(let d=since;d<=t;d=addDays(d,1))doneFor(d).filter(c=>c.type===type).forEach(c=>{const raw=IV.find(a=>a.id===c.id);if(type==='run'&&/treadmill|virtual/i.test((raw&&raw.type||'')+' '+(c.label||'')))return;const x=streamOf(c);if(x&&!seen.has(x)){seen.add(x);o.push(x)}});return o};
+  const get=type=>{const seen=new Set(),o=[];for(let d=since;d<=t;d=addDays(d,1))doneFor(d).filter(c=>c.type===type).forEach(c=>{const x=streamOf(c);if(x&&!seen.has(x)){seen.add(x);o.push(x)}});return o};
   const one=(type,k,key,cur)=>{
     const ss=get(type), r=ANALYZE.atThreshold(ss,k,st.lthr), ch=lastCh(key), recent=ch&&daysBetween(ch,t)<14; r.changed=recent?ch:null; r.last=lastThreshold(type);
     if(r.v==null) return r;
@@ -912,7 +912,7 @@ function fitCheck(){
 }
 function fitText(r,k){return fitBase(r,k)+(r.last&&r.last.miss?` On ${md(r.last.d)} the ${r.last.reps} reps fell short of target, so ${k==='bike'?'FTP':'threshold pace'} shouldn't go up yet.`:'')}
 function fitBase(r,k){
-  const st=S.settings, bike=k==='bike', f=v=>bike?Math.round(v)+' W':mmss(1609.344/v)+'/mi', what=bike?'rides':'outdoor runs';
+  const st=S.settings, bike=k==='bike', f=v=>bike?Math.round(v)+' W':mmss(1609.344/v)+'/mi', what=bike?'rides':'runs';
   if(r.why==='few') return `Not enough yet: ${r.n} usable ${r.n===1?what.slice(0,-1):what} with steady ${bike?'power':'pace'} and heart rate in 4 weeks. Needs 4.`;
   if(r.why==='narrow') return `Can't tell yet: the last 4 weeks need both easy and near-threshold efforts, long enough for heart rate to settle.`;
   if(r.why) return `Your ${what} disagree with each other too much to give a number.`;
