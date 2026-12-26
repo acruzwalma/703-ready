@@ -885,23 +885,26 @@ function vData(){
   <section class="card"><details><summary style="font-size:15px;font-weight:600;color:var(--text)">How zones are decided</summary><p><b class="warn">Amber:</b> 7-day HRV under the band, or today's HRV more than 1 SD low, or sleep under 5.5 h. Your workout stays the same.</p><p><b style="color:#fca5a5">Red:</b> two of these: HRV more than 1.5 SD low, resting HR 7 or more above normal, sleep under 4.5 h. Or 7-day HRV below the band with 7-day resting HR 3 above normal. You see the original next to an easier version and pick.</p><p>Normal is your 60-day average, ± half a standard deviation. Rules v1, re-tested at Gate 1 against ride quality.</p></details></section></main>`;
 }
 // ── Do the targets fit? Last 4 weeks of HR against power and pace, compared with the numbers in Setup ──
-// Suggests, never applies: the change is made with a button. Steps are capped at 3% and at least 14 days apart.
+// The check runs from a button and makes the change itself (checkTargets), with Undo. Without a new test, steps are
+// capped at 3% and at least 14 days apart, so one good or bad week can't run away with the targets.
 // The latest long threshold session (reps of 6 min or more near threshold): did the reps reach their target?
 // Heart rate can look low on a day the legs can't hold the effort, so a miss here blocks a raise.
-function lastThreshold(type){
+const lastThreshold=type=>thresholds(type)[0]||null;
+function thresholds(type){
+  const out=[];
   for(let d=todayISO(),k=0;k<28;d=addDays(d,-1),k++)for(const {s,auto,manual} of matchDay(d)){
     if(!auto||s.type!==type||s.test) continue; const st=s.st||S.settings, r=ANALYZE.goalOf(s,st).reps.find(x=>x.unit===(type==='run'?'pace':'w')&&x.sec>=360);
     if(!r||(type==='run'?st.thrPace/((r.lo+r.hi)/2):(r.lo+r.hi)/2/st.ftp)<0.93) continue;
     const b=(ANALYZE.analyze(s,auto,streamOf(auto),st,manual||null).bits||[]).find(b=>/^[✓⚠] \d+ × \d+/.test(b)); if(!b) continue;
-    return {d,miss:b.startsWith('⚠')&&/under|slower/.test(b),reps:`${r.n} × ${r.sec/60} min`}}
-  return null;
+    out.push({d,miss:b.startsWith('⚠')&&/under|slower/.test(b),reps:`${r.n} × ${r.sec/60} min`})}
+  return out;
 }
 const EASYCAP=st=>Math.round(st.lthr*0.89);
 function fitCheck(){
   const st=S.settings, t=todayISO(), since=addDays(t,-28), out={}, lastCh=k=>{const L=S.setLog||[];for(let i=L.length-1;i>0;i--)if(L[i][k]!==L[i-1][k])return L[i].from;return null};
   const get=type=>{const seen=new Set(),o=[];for(let d=since;d<=t;d=addDays(d,1))doneFor(d).filter(c=>c.type===type).forEach(c=>{const x=streamOf(c);if(x&&!seen.has(x)){seen.add(x);o.push(x)}});return o};
   const one=(type,k,key,cur)=>{
-    const ss=get(type), r=ANALYZE.atThreshold(ss,k,st.lthr), ch=lastCh(key), recent=ch&&daysBetween(ch,t)<14; r.changed=recent?ch:null; r.last=lastThreshold(type);
+    const ss=get(type), r=ANALYZE.atThreshold(ss,k,st.lthr), ch=lastCh(key), recent=ch&&daysBetween(ch,t)<14; r.changed=recent?ch:null; r.ts=thresholds(type); r.last=r.ts[0]||null; r.ch=ch;
     if(r.v==null) return r;
     // best 20 minutes already done: threshold can't be below about 95% of it
     const best=Math.max(0,...ss.map(x=>{const w=ANALYZE.bestWindows(x[k],Math.round(1200/(x.dt||5)),1)[0];return w?w.v:0}))*0.95;
@@ -920,12 +923,46 @@ function fitBase(r,k){
   const rg=bike?`${Math.round(r.lo)}–${Math.round(r.hi)} W`:`${mmss(1609.344/r.hi)}–${mmss(1609.344/r.lo)}/mi`;
   return `Your heart rate points to ${rg}, from ${r.n} ${what}.`+(r.dir&&r.changed?` You changed this on ${md(r.changed)}; give it two weeks.`:r.dir>0?' You look fitter than your target.':r.dir<0?' Your target looks a bit high. Heat, illness or tiredness can also cause this.':'');
 }
+// What should each target be? In order of trust: a test, then heart rate against power/pace, then the threshold reps.
+function decideTarget(k,c){
+  const st=S.settings, bike=k==='bike', r=c[k], t=todayISO(), cur=bike?st.ftp:st.thrPace, f=v=>bike?Math.round(v)+' W':mmss(v)+'/mi', name=bike?'FTP':'Threshold pace';
+  const res=(to,why)=>{to=Math.round(to);return {k,name,from:cur,to,changed:to!==cur,why}}, up=v=>bike?v/cur-1:cur/v-1, cap=v=>bike?Math.max(cur*0.97,Math.min(cur*1.03,v)):Math.max(cur/1.03,Math.min(cur/0.97,v));
+  const T0=lastTest(bike?['ftp-nov','ftp-feb','ftp-g1','ftp-g2']:['5k-nov','5k-g1','10k-g2'],t);
+  if(T0&&T0.p.date>=addDays(t,-28)&&(!r.ch||T0.p.date>=r.ch)){const v=bike?T0.v:(T0.v>2400?T0.v/2.085:T0.v)/3.10686+22;return res(v,`Set from your ${bike?'FTP':T0.v>2400?'10K':'5K'} test on ${md(T0.p.date)}.`)}
+  const last=r.last, short=last&&last.miss, two=r.ts.length>1&&r.ts[0].miss&&r.ts[1].miss, e=r.v==null?repEvidence(bike?'bike':'run',t,addDays(t,-28)):null;
+  const est=r.v!=null?(bike?r.v:1609.344/r.v):e?e.v:null, by=r.v!=null?`Heart rate from ${r.n} ${bike?'rides':'runs'}`:e?`Your ${e.reps} at ${f(e.avg)} on ${md(e.d)}`:'';
+  if(est==null) return res(cur,`Not enough data to judge. It needs a threshold session with ${bike?'power':'pace'}, or 4 ${bike?'rides':'runs'} with steady efforts and heart rate.`);
+  const higher=r.v!=null?r.dir>0||(r.lo>(bike?cur:1609.344/cur)):up(est)>0.02, lower=r.v!=null?r.dir<0:up(est)<-0.02;
+  const says=`${by} ${r.v!=null?'points':'point'} to about ${f(est)}.`;
+  if(!higher&&!lower) return res(cur,`${says} Your target fits.`);
+  if(higher&&short) return res(cur,`${says} But your ${last.reps} on ${md(last.d)} fell short, so it stays until you hit a threshold session.`);
+  if(lower&&!two) return res(cur,`${says} ${short?`Your ${last.reps} on ${md(last.d)} fell short, but one short session isn't enough to lower it.`:'But your last threshold session hit its target, so it stays.'}`);
+  if(r.changed) return res(cur,`${says} You changed this on ${md(r.changed)}, so the next change can come from ${md(addDays(r.changed,14))}.`);
+  return res(cap(est),`${says}${Math.abs(up(est))>0.03?' Changed by 3%, the most in one step.':''}`);
+}
+let fitBusy=false;
+async function checkTargets(){
+  if(fitBusy) return; fitBusy=true; render();
+  if(GH&&key()) await pull(); // newest data first
+  fitBusy=false; const st=S.settings;
+  if(!IV.length&&!workouts().length){S.fit={d:todayISO(),err:'Your workouts have not loaded, so nothing was checked or changed.'};save();render();return}
+  try{const c=fitCheck(), rows=['bike','run'].map(k=>decideTarget(k,c)), undo={ftp:st.ftp,ftpSource:st.ftpSource,thrPace:st.thrPace};
+    rows.forEach(x=>{if(!x.changed)return;if(x.k==='bike'){st.ftp=x.to;st.ftpSource='updated by the target check, '+todayISO()}else st.thrPace=x.to});
+    noteSettings(); const keep=S.fit&&S.fit.d===todayISO()?S.fit.undo:null; // pressing again the same day still undoes the first change
+    S.fit={d:todayISO(),rows,undo:rows.some(x=>x.changed)?keep||undo:keep||null,old:meta.err?1:0}}
+  catch(e){S.fit={d:todayISO(),err:'The check could not finish, so nothing was changed.'}}
+  save(); render();
+}
 function fitCard(){
-  let c; try{c=fitCheck()}catch(e){return ''}
-  const st=S.settings, row=(k,l,cur)=>{const r=c[k], go=r.dir&&!r.changed, nv=go?(k==='bike'?Math.round(r.next):Math.round(1609.344/r.next)):null, same=go&&nv===(k==='bike'?st.ftp:st.thrPace);
-    return `<div><div class="row"><span class="g"><b>${l}: ${cur}</b></span>${r.v!=null&&!r.dir&&!(r.last&&r.last.miss)?`<span class="ok">${ic('check',16)}Fits</span>`:''}</div><div class="sm mut">${esc(fitText(r,k))}</div>${go&&!same?`<button class="b" style="width:100%;margin-top:8px" data-a="usefit" data-v="${k}" data-n="${nv}">Change to ${k==='bike'?nv+' W':mmss(nv)+'/mi'}</button>`:''}</div>`};
-  const cap=EASYCAP(st), z=c.easy, k5=['5k-g1','5k-nov'].map(i=>S.actuals[i]).find(v=>v!=null), half=k5!=null?k5*RIEGEL/60:null;
-  return `<section class="card">${hd('Do your targets fit you now?','last 4 weeks')}${row('bike','FTP',st.ftp+' W')}${row('run','Threshold pace',mmss(st.thrPace)+'/mi')}
+  const st=S.settings, F=S.fit, f=(k,v)=>k==='bike'?v+' W':mmss(v)+'/mi'; let z=null; try{z=fitCheck().easy}catch(e){}
+  const cap=EASYCAP(st), k5=['5k-g1','5k-nov'].map(i=>S.actuals[i]).find(v=>v!=null), half=k5!=null?k5*RIEGEL/60:null;
+  const cur={bike:st.ftp,run:st.thrPace}, row=(k,l)=>{const x=F&&F.rows&&F.rows.find(q=>q.k===k), ok=x&&x.to===cur[k];
+    return `<div><div class="row"><b class="g">${l}: ${f(k,cur[k])}</b>${ok?(x.changed?`<span class="sm" style="color:#fdba74;font-weight:600">was ${f(k,x.from)}</span>`:`<span class="sm mut">no change</span>`):''}</div>${ok?`<div class="sm mut">${esc(x.why)}</div>`:''}</div>`};
+  return `<section class="card">${hd('Do your targets fit you now?',F?'checked '+(F.d===todayISO()?'today':md(F.d)):'')}${row('bike','FTP')}${row('run','Threshold pace')}
+  ${F&&F.err?`<div class="err">${esc(F.err)}</div>`:''}${F&&F.old?'<div class="sm warn">The newest data did not load, so this used what was already here.</div>':''}
+  <button class="b pri" data-a="checkfit" ${fitBusy?'disabled':''}>${fitBusy?'Checking…':'Check and update my targets'}</button>
+  ${F&&F.undo?`<button class="b" data-a="undofit">Undo this change</button>`:''}
+  <div class="xs mut">Uses your last 4 weeks. Targets change only when the data is clear, and your workouts from today on follow.</div>
   ${z?`<div><b>Easy runs: ${Math.round(z.avg)} bpm average</b><div class="sm mut">${z.over*2>z.n?`${z.over} of ${z.n} were over ${cap} bpm. Slow down on easy days, even if the pace is below target.`:`${z.n-z.over} of ${z.n} at or under ${cap} bpm, so they were easy enough.`}</div></div>`:''}
   <div class="sm mut" style="border-top:1px solid var(--line);padding-top:10px">${half?`Your last 5K test (${mmss(k5)}) fits a standalone half marathon of about ${hm(half)}. `:''}You will be slower off the bike. If that costs 5%, a 1:44 race run needs a 5K near ${mmss(104*60/1.05/RIEGEL)}.</div></section>`;
 }
@@ -1131,7 +1168,8 @@ document.addEventListener('click',async e=>{
   else if(a==='back'){view=view==='log'?'today':prevView;msg='';scrollTo(0,0)}
   else if(a==='day'){curDate=addDays(curDate,+v);moveOpen=null}
   else if(a==='goto'){curDate=v;moveOpen=null;if(view!=='today'){view='today';scrollTo(0,0)}}
-  else if(a==='usefit'){const n=+el.dataset.n;if(v==='bike'){S.settings.ftp=n;S.settings.ftpSource='from heart rate and power, '+todayISO()}else S.settings.thrPace=n;noteSettings();save()}
+  else if(a==='checkfit'){checkTargets();return}
+  else if(a==='undofit'){if(S.fit&&S.fit.undo){Object.assign(S.settings,S.fit.undo);S.fit=null;noteSettings();save()}}
   else if(a==='blocks'){blocksOpen=!blocksOpen}
   else if(a==='recn'){recN=recN===28?60:28}
   else if(a==='preds'){allPreds=!allPreds}
