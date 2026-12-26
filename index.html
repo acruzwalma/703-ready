@@ -949,12 +949,12 @@ function repEvidence(type,d,since){
   return best;
 }
 function formOn(d){
-  const mix=(type,ids,conv)=>{const t=lastTest(ids,d), tv=t&&conv(t.v), from=t&&t.p.date>addDays(d,-28)?addDays(t.p.date,1):addDays(d,-28), e=repEvidence(type,d,from), w=t?Math.max(0,1-daysBetween(t.p.date,d)/84):0;
-    return !t&&!e?null:{v:!e?tv:!t?e.v:tv*w+e.v*(1-w),test:t,ev:e}};
+  const mix=(type,ids,conv,path)=>{const t=lastTest(ids,d), tv=t&&conv(t.v), from=t&&t.p.date>addDays(d,-28)?addDays(t.p.date,1):addDays(d,-28), e=repEvidence(type,d,from), w=t?Math.max(0,1-daysBetween(t.p.date,d)/84):0;
+    return !t&&!e?null:{v:!e?tv:!t?e.v:tv*w+e.v*(1-w),gap:!e?path(tv,t.p.date):!t?path(e.v,e.d):path(tv,t.p.date)*w+path(e.v,e.d)*(1-w),test:t,ev:e}};
   const long={bike:0,run:0}; let swam=false; const from=addDays(d,-42);
   workouts().forEach(w=>{if(w.date<from||w.date>d)return;const t=typeOf(w.sport);if(t==='swim')swam=true;if(long[t]!=null)long[t]=Math.max(long[t],w.min||0)});
   IV.forEach(a=>{if(a.date<from||a.date>d)return;const t=typeOf(a.type);if(t==='swim')swam=true;if(long[t]!=null)long[t]=Math.max(long[t],a.min||0)});
-  return {ftp:mix('bike',['ftp-nov','ftp-feb','ftp-g1','ftp-g2'],v=>v),thr:mix('run',['5k-nov','5k-g1','10k-g2'],v=>(v>2400?v/2.085:v)/3.10686+22),long,swam};
+  return {ftp:mix('bike',['ftp-nov','ftp-feb','ftp-g1','ftp-g2'],v=>v,(v,x)=>v-onPath(PATHS.ftp,x)),thr:mix('run',['5k-nov','5k-g1','10k-g2'],v=>(v>2400?v/2.085:v)/3.10686+22,(v,x)=>(v-22)*3.10686-onPath(PATHS.k5,x)),long,swam};
 }
 const pUnder=(t,m,sd)=>{const z=(t-m)/sd,k=1/(1+0.2316419*Math.abs(z)),q=Math.exp(-z*z/2)*0.3989423*k*(0.31938153+k*(-0.356563782+k*(1.781477937+k*(-1.821255978+k*1.330274429))));return z>0?1-q:q};
 function outlookOn(d){
@@ -963,9 +963,11 @@ function outlookOn(d){
   // today: shorter long rides and runs mean less of the threshold can be held for 5+ hours
   const now={swim:OCT.swim+(f.swam?0:2.25),tt:OCT.tt,bike:OCT.bike*Math.pow(221.5/(f.ftp.v*(1-0.12*sb)),0.385),run:k5*RIEGEL/60*OFFBIKE*(1+0.06*sr+0.04*sb)};
   now.mid=now.swim+now.tt+now.bike+now.run; now.sd=10; now.p=pUnder(330,now.mid,now.sd);
-  // race day: being ahead of or behind the October path moves that leg, and counts for more as the race gets closer
-  const r=0.6+0.25*Math.max(0,Math.min(1,daysBetween('2026-10-21',d)/360)), db=-r*(f.ftp.v-onPath(PATHS.ftp,d))/OCT.ftpSd*OCT.bikeSd, dr=r*(k5-onPath(PATHS.k5,d))/OCT.k5Sd*OCT.runSd;
-  const race={mid:OCT.mid+db+dr,sd:Math.sqrt(OCT.sd**2-r*r*(OCT.bikeSd**2+OCT.runSd**2)),db,dr}; race.p=pUnder(330,race.mid,race.sd);
+  // race day: how far each result was ahead of or behind the October path ON THE DAY IT WAS DONE (so time passing
+  // without a test is not counted as falling behind). It moves that leg, and counts for more as the race gets closer.
+  // The width stays as in October: nothing measured so far says the forecast has become more certain.
+  const r=0.6+0.25*Math.max(0,Math.min(1,daysBetween('2026-10-21',d)/360)), db=-r*f.ftp.gap/OCT.ftpSd*OCT.bikeSd, dr=r*f.thr.gap/OCT.k5Sd*OCT.runSd;
+  const race={mid:OCT.mid+db+dr,sd:OCT.sd,db,dr}; race.p=pUnder(330,race.mid,race.sd);
   return {now,race,f,k5};
 }
 // One number a day is kept, because the detailed recordings behind it are only stored for 4 weeks.
@@ -989,18 +991,19 @@ function outlookCard(){
   let o=null; try{o=outlookNow()}catch(e){}
   const top=Math.max(370,Math.ceil(((o?o.now.mid:0)+14)/10)*10), pos=m=>Math.max(0,Math.min(100,(m-320)/(top-320)*100));
   const row=(l,sub,mid,sd,p,c)=>`<div><div class="hd"><b style="font-size:15px">${l}</b><span style="font-size:15px;color:var(--text)"><b style="font-size:20px">${hm(mid)}</b></span></div><div class="ob" aria-hidden="true"><i style="left:${pos(mid-1.34*sd)}%;width:${pos(mid+1.34*sd)-pos(mid-1.34*sd)}%;background:${c}55"></i><u style="left:${pos(mid)}%;background:${c}"></u><s style="left:${pos(330)}%"></s></div><div class="hd xs mut"><span style="text-align:left">${sub}</span><span style="white-space:nowrap;color:var(--text)">${odds(p)}</span></div></div>`;
-  const oct=row('Where you started','Predicted Oct 21',OCT.mid,OCT.sd,0.16,'#8ea3d8');
-  if(!o) return `<section class="card">${hd('Your chance of 5:30')}${oct}<div class="sm mut">Enter an FTP and a 5K test result below to see today's numbers.</div></section>`;
+  const oct=row('Forecast on Oct 21','Before any tests',OCT.mid,OCT.sd,0.16,'#8ea3d8');
+  if(!o) return `<section class="card">${hd('Your chance of 5:30')}<div class="sm mut">Race day, after the full plan</div>${oct}<div class="sm mut">Enter an FTP and a 5K test result below to see today's numbers.</div></section>`;
   const {now,race,f}=o, mv=(n,v)=>Math.abs(v)<0.75?`Your ${n} is on the October path.`:`Your ${n} is ${v<0?'ahead of':'behind'} the October path, worth about ${Math.round(Math.abs(v))} min.`;
   const leg=(n,a,b,need,k)=>`<tr><th scope="row">${n}</th><td class="mut">${a}</td><td>${b}</td><td ${k?'class="orange"':''}>${need}</td></tr>`;
   const src=(x,run)=>[x.test?`${run?'the '+(x.test.v>2400?'10K':'5K'):'the FTP test'} on ${md(x.test.p.date)}`:'',x.ev?`your ${x.ev.reps} on ${md(x.ev.d)}`:''].filter(Boolean).join(' and ');
   return `<section class="card">${hd('Your chance of 5:30','updates with training')}
-  ${row('Race day, on current form',md(RACE)+', if the plan works',race.mid,race.sd,race.p,'#ffffff')}${row('If you raced today','Today\'s fitness',now.mid,now.sd,now.p,'#fb923c')}${oct}
+  <div><b>Race day, after the full plan</b><div class="sm mut">What you could do on ${md(RACE)}</div></div>${oct}${row('Forecast now','From your results so far',race.mid,race.sd,race.p,'#ffffff')}
+  <div style="border-top:1px solid var(--line);padding-top:12px"><b>Your fitness, then and now</b><div class="sm mut">Racing that day, with no more training</div></div>${o.H&&o.H.length>2?row('If you had raced '+md(o.H[0].d),'First tests done',o.H[0].b,now.sd,pUnder(330,o.H[0].b,now.sd),'#b98a63'):''}${row('If you raced today','Long sessions included',now.mid,now.sd,now.p,'#fb923c')}
   <div class="xs mut">Green line is 5:30, and the odds are for beating it. Bars show the likely range.</div>
   <div class="sm">${mv('bike',race.db)} ${mv('run',race.dr)}</div>
-  ${o.H&&o.H.length>2?`<div><div class="sm mut">Likely finish: <b style="color:#fff">race day</b> and <b class="orange">raced today</b></div>${outlookChart(o.H)}</div>`:''}
-  <table class="t4"><thead><tr><th scope="col">Leg</th><th scope="col">Oct 21</th><th scope="col">Today</th><th scope="col">For 5:30</th></tr></thead><tbody>${leg('Swim','34:45',mmss(now.swim*60),'34:30')}${leg('T1 + T2','8:45',mmss(now.tt*60),'8:30')}${leg('Bike',hm(OCT.bike),hm(now.bike),'3:03')}${leg('Run',hm(OCT.run),hm(now.run),'1:44',1)}</tbody></table>
-  <details><summary>How this is worked out</summary><p>FTP is taken as ${Math.round(f.ftp.v)} W, from ${src(f.ftp)}. Threshold pace is ${mmss(f.thr.v)}/mi, from ${src(f.thr,1)}. A test counts less as it gets older. The numbers you type in Setup are not used.</p><p>Today's time also counts your longest ride (${Math.round(f.long.bike)} min) and run (${Math.round(f.long.run)} min) of the last 6 weeks${f.swam?'':', and that you have not swum in that time'}. Those are the main reason it is slower than race day.</p><p>The run is your 5K fitness stretched to a half marathon, plus 10% for running off the bike. That 10%, and the cost of short long sessions, are estimates. Expect a real race to land up to 15 min either side.</p><p>As training tells us more, the race-day range gets narrower. While the likely time is slower than 5:30, that lowers the odds a little even if you are on track.</p></details></section>`;
+  ${o.H&&o.H.length>2?`<div><div class="sm mut">Likely finish over time: <b style="color:#fff">race day</b> and <b class="orange">fitness that day</b></div>${outlookChart(o.H)}</div>`:''}
+  <table class="t4"><thead><tr><th scope="col">Leg</th><th scope="col">Oct forecast</th><th scope="col">Today</th><th scope="col">For 5:30</th></tr></thead><tbody>${leg('Swim','34:45',mmss(now.swim*60),'34:30')}${leg('T1 + T2','8:45',mmss(now.tt*60),'8:30')}${leg('Bike',hm(OCT.bike),hm(now.bike),'3:03')}${leg('Run',hm(OCT.run),hm(now.run),'1:44',1)}</tbody></table>
+  <details><summary>How this is worked out</summary><p>FTP is taken as ${Math.round(f.ftp.v)} W, from ${src(f.ftp)}. Threshold pace is ${mmss(f.thr.v)}/mi, from ${src(f.thr,1)}. A test counts less as it gets older. The numbers you type in Setup are not used.</p><p>Today's time also counts your longest ride (${Math.round(f.long.bike)} min) and run (${Math.round(f.long.run)} min) of the last 6 weeks${f.swam?'':', and that you have not swum in that time'}. Those are the main reason it is slower than race day.</p><p>The run is your 5K fitness stretched to a half marathon, plus 10% for running off the bike. That 10%, and the cost of short long sessions, are estimates. Expect a real race to land up to 15 min either side.</p><p>The race-day forecast compares each result with what October predicted for that date. Both the forecast and its range came from October, so the odds change only when your results do.</p></details></section>`;
 }
 // ── progress ──
 let allPreds=false, typing=false, predErr='';
