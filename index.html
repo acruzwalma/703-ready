@@ -73,7 +73,8 @@ details p{font-size:14px;color:var(--mut);margin-top:6px}
 .blk{border-top:1px solid var(--line);padding-top:10px}
 /* recovery + progress */
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;font-size:12px;color:var(--mut)}.cal button{height:34px;border-radius:7px;font-size:13px;font-weight:600;text-align:center;border:1px solid var(--line)}.cal .GREEN{background:#1d6b41;color:#fff}.cal .AMBER{background:var(--amber);color:#101828}.cal .RED{background:#dc2626;color:#fff}.cal .now{outline:2px solid #fff}
-.fin{position:relative;height:74px}.fin *{position:absolute;white-space:nowrap}
+.ob{position:relative;height:12px;border-radius:6px;background:var(--line);margin:8px 0}.ob>*{position:absolute}.ob i{top:0;bottom:0;border-radius:6px}.ob u{top:-3px;width:18px;height:18px;margin-left:-9px;border-radius:50%}.ob s{top:-5px;width:3px;height:22px;margin-left:-1px;background:var(--green)}
+.t4 td,.t4 thead th:not(:first-child){text-align:right}.t4 td:nth-child(3){font-weight:700}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 0;border-top:1px solid var(--line)}thead th{border:0;padding:0 0 8px;font-size:13px;font-weight:500;color:var(--mut)}td:last-child,th:last-child{text-align:right}td:last-child{font-weight:700}
 .g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.g3 b{display:block;font-size:24px}.g3 span{font-size:14px;color:var(--mut)}
 .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.g2 input{font-weight:600;font-size:17px}
@@ -139,7 +140,7 @@ const PREDS=[
 const DEFAULTS={ftp:200,ftpSource:'provisional (HR-derived, untested)',thrPace:485,css:96,lthr:163,rhr:49,hrmaxBike:180,hrmaxRun:187,callDays:CALL_DAYS};
 
 // ── state ──
-const fresh=()=>({settings:{...DEFAULTS},logs:{},fits:{},actuals:{},easy:{},moves:[],imported:{days:{},workouts:{}},updated:0});
+const fresh=()=>({settings:{...DEFAULTS},logs:{},fits:{},actuals:{},easy:{},moves:[],outlook:{},imported:{days:{},workouts:{}},updated:0});
 let S=fresh();
 var weekCache={};
 let W={days:{},workouts:{},calls:null,cal:null}, IV=[], meta={whoop_connected:false,synced_at:null,remote:false,err:null};
@@ -915,7 +916,7 @@ function fitBase(r,k){
   const st=S.settings, bike=k==='bike', f=v=>bike?Math.round(v)+' W':mmss(1609.344/v)+'/mi', what=bike?'rides':'runs';
   if(r.why==='few') return `Not enough yet: ${r.n} usable ${r.n===1?what.slice(0,-1):what} with steady ${bike?'power':'pace'} and heart rate in 4 weeks. Needs 4.`;
   if(r.why==='narrow') return `Can't tell yet: the last 4 weeks need both easy and near-threshold efforts, long enough for heart rate to settle.`;
-  if(r.why) return `Your ${what} disagree with each other too much to give a number.`;
+  if(r.why){const e=repEvidence(bike?'bike':'run',todayISO(),addDays(todayISO(),-28));return `Heart rate varies too much between your ${what} to give a number.`+(e?` Your best threshold reps lately, ${e.reps} at ${bike?Math.round(e.avg)+' W':mmss(e.avg)+'/mi'} on ${md(e.d)}, point to about ${bike?Math.round(e.v)+' W':mmss(e.v)+'/mi'}.`:'')}
   const rg=bike?`${Math.round(r.lo)}–${Math.round(r.hi)} W`:`${mmss(1609.344/r.hi)}–${mmss(1609.344/r.lo)}/mi`;
   return `Your heart rate points to ${rg}, from ${r.n} ${what}.`+(r.dir&&r.changed?` You changed this on ${md(r.changed)}; give it two weeks.`:r.dir>0?' You look fitter than your target.':r.dir<0?' Your target looks a bit high. Heat, illness or tiredness can also cause this.':'');
 }
@@ -923,10 +924,83 @@ function fitCard(){
   let c; try{c=fitCheck()}catch(e){return ''}
   const st=S.settings, row=(k,l,cur)=>{const r=c[k], go=r.dir&&!r.changed, nv=go?(k==='bike'?Math.round(r.next):Math.round(1609.344/r.next)):null, same=go&&nv===(k==='bike'?st.ftp:st.thrPace);
     return `<div><div class="row"><span class="g"><b>${l}: ${cur}</b></span>${r.v!=null&&!r.dir&&!(r.last&&r.last.miss)?`<span class="ok">${ic('check',16)}Fits</span>`:''}</div><div class="sm mut">${esc(fitText(r,k))}</div>${go&&!same?`<button class="b" style="width:100%;margin-top:8px" data-a="usefit" data-v="${k}" data-n="${nv}">Change to ${k==='bike'?nv+' W':mmss(nv)+'/mi'}</button>`:''}</div>`};
-  const cap=EASYCAP(st), z=c.easy, need=104*60/13.1094-20, k5=['5k-g1','5k-nov'].map(i=>S.actuals[i]).find(v=>v!=null), now5=k5!=null?k5/3.10686+22:st.thrPace, gap=Math.round(now5-need); // 5K pace = threshold − 22; // race pace = threshold + 20 s/mi, as in plan.js
+  const cap=EASYCAP(st), z=c.easy, k5=['5k-g1','5k-nov'].map(i=>S.actuals[i]).find(v=>v!=null), half=k5!=null?k5*RIEGEL/60:null;
   return `<section class="card">${hd('Do your targets fit you now?','last 4 weeks')}${row('bike','FTP',st.ftp+' W')}${row('run','Threshold pace',mmss(st.thrPace)+'/mi')}
   ${z?`<div><b>Easy runs: ${Math.round(z.avg)} bpm average</b><div class="sm mut">${z.over*2>z.n?`${z.over} of ${z.n} were over ${cap} bpm. Slow down on easy days, even if the pace is below target.`:`${z.n-z.over} of ${z.n} at or under ${cap} bpm, so they were easy enough.`}</div></div>`:''}
-  <div class="sm mut" style="border-top:1px solid var(--line);padding-top:10px">${gap>0?`A 1:44 race run needs a threshold pace near ${mmss(need)}/mi. ${k5!=null?`Your last 5K test (${mmss(k5)}) points to ${mmss(now5)}`:`Your setting is ${mmss(now5)}`}, so ${gap} s/mi to gain.`:'Your last 5K test is already fast enough for a 1:44 race run, if the endurance holds.'}</div></section>`;
+  <div class="sm mut" style="border-top:1px solid var(--line);padding-top:10px">${half?`Your last 5K test (${mmss(k5)}) fits a standalone half marathon of about ${hm(half)}. `:''}You will be slower off the bike. If that costs 5%, a 1:44 race run needs a 5K near ${mmss(104*60/1.05/RIEGEL)}.</div></section>`;
+}
+// ── Finish-time outlook: race day on current form, and today ──
+// Everything is tied to the forecast of Oct 21 2026, so the numbers can be compared with it:
+//  bike: that forecast had ~3:01 at 80% of an FTP of ~221 W; time changes with power^-0.385 (mostly air drag)
+//  run: 5K → standalone half by Riegel (×(21.0975/5)^1.06 = 4.6), then +10% off the bike, which is what that forecast implies
+// Current fitness blends the last test with the best threshold reps of the last 4 weeks. The test counts less as it ages (12 weeks to zero).
+const RIEGEL=Math.pow(21.0975/5,1.06), OFFBIKE=1.10, OCT={mid:339,sd:9.3,swim:34.75,tt:8.75,bike:181.5,run:114.5,bikeSd:7.1,runSd:4.85,ftpSd:9.3,k5Sd:56};
+const PATHS={ftp:[['2026-11-07',202.5],['2027-02-06',212.5],['2027-03-20',215],['2027-06-22',221.5]],k5:[['2026-11-14',1440],['2027-03-21',1380],['2027-06-26',1360]]}; // middle of each predicted range (10K ÷ 2.085 for the last)
+const onPath=(p,d)=>{if(d<=p[0][0])return p[0][1];for(let i=1;i<p.length;i++)if(d<=p[i][0])return p[i-1][1]+(p[i][1]-p[i-1][1])*daysBetween(p[i-1][0],d)/daysBetween(p[i-1][0],p[i][0]);return p.at(-1)[1]};
+const lastTest=(ids,d)=>ids.map(i=>({p:PREDS.find(x=>x.id===i),v:S.actuals[i]})).filter(x=>x.v!=null&&x.p.date<=d).pop()||null;
+// Best threshold session (reps of 6+ min, 18+ min in all, near threshold): bike → FTP (reps at ~97%), run → threshold pace
+function repEvidence(type,d,since){
+  let best=null; const run=type==='run';
+  for(let x=since;x<=d;x=addDays(x,1))for(const {s,auto} of matchDay(x)){
+    if(!auto||s.type!==type||s.test) continue; const st=s.st||S.settings, r=ANALYZE.goalOf(s,st).reps.find(q=>q.unit===(run?'pace':'w')), sm=streamOf(auto), a=sm&&(run?sm.v:sm.w);
+    if(!r||r.sec<360||r.sec*r.n<1080||!a||(run?st.thrPace/((r.lo+r.hi)/2):(r.lo+r.hi)/2/st.ftp)<0.93) continue;
+    const ws=ANALYZE.bestWindows(a,Math.round(r.sec/(sm.dt||5)),r.n); if(ws.length<r.n) continue; const m=ws.reduce((q,w)=>q+w.v,0)/ws.length; if(!(m>0)) continue;
+    const v=run?1609.344/m:m/0.97; if(!best||(run?v<best.v:v>best.v)) best={v,d:x,reps:`${r.n} × ${r.sec/60} min`,avg:run?1609.344/m:m}}
+  return best;
+}
+function formOn(d){
+  const mix=(type,ids,conv)=>{const t=lastTest(ids,d), tv=t&&conv(t.v), from=t&&t.p.date>addDays(d,-28)?addDays(t.p.date,1):addDays(d,-28), e=repEvidence(type,d,from), w=t?Math.max(0,1-daysBetween(t.p.date,d)/84):0;
+    return !t&&!e?null:{v:!e?tv:!t?e.v:tv*w+e.v*(1-w),test:t,ev:e}};
+  const long={bike:0,run:0}; let swam=false; const from=addDays(d,-42);
+  workouts().forEach(w=>{if(w.date<from||w.date>d)return;const t=typeOf(w.sport);if(t==='swim')swam=true;if(long[t]!=null)long[t]=Math.max(long[t],w.min||0)});
+  IV.forEach(a=>{if(a.date<from||a.date>d)return;const t=typeOf(a.type);if(t==='swim')swam=true;if(long[t]!=null)long[t]=Math.max(long[t],a.min||0)});
+  return {ftp:mix('bike',['ftp-nov','ftp-feb','ftp-g1','ftp-g2'],v=>v),thr:mix('run',['5k-nov','5k-g1','10k-g2'],v=>(v>2400?v/2.085:v)/3.10686+22),long,swam};
+}
+const pUnder=(t,m,sd)=>{const z=(t-m)/sd,k=1/(1+0.2316419*Math.abs(z)),q=Math.exp(-z*z/2)*0.3989423*k*(0.31938153+k*(-0.356563782+k*(1.781477937+k*(-1.821255978+k*1.330274429))));return z>0?1-q:q};
+function outlookOn(d){
+  const f=formOn(d); if(!f.ftp||!f.thr) return null;
+  const k5=(f.thr.v-22)*3.10686, c=(x,a,b)=>Math.max(0,Math.min(1,(a-x)/(a-b))), sb=c(f.long.bike,150,60), sr=c(f.long.run,100,50);
+  // today: shorter long rides and runs mean less of the threshold can be held for 5+ hours
+  const now={swim:OCT.swim+(f.swam?0:2.25),tt:OCT.tt,bike:OCT.bike*Math.pow(221.5/(f.ftp.v*(1-0.12*sb)),0.385),run:k5*RIEGEL/60*OFFBIKE*(1+0.06*sr+0.04*sb)};
+  now.mid=now.swim+now.tt+now.bike+now.run; now.sd=10; now.p=pUnder(330,now.mid,now.sd);
+  // race day: being ahead of or behind the October path moves that leg, and counts for more as the race gets closer
+  const r=0.6+0.25*Math.max(0,Math.min(1,daysBetween('2026-10-21',d)/360)), db=-r*(f.ftp.v-onPath(PATHS.ftp,d))/OCT.ftpSd*OCT.bikeSd, dr=r*(k5-onPath(PATHS.k5,d))/OCT.k5Sd*OCT.runSd;
+  const race={mid:OCT.mid+db+dr,sd:Math.sqrt(OCT.sd**2-r*r*(OCT.bikeSd**2+OCT.runSd**2)),db,dr}; race.p=pUnder(330,race.mid,race.sd);
+  return {now,race,f,k5};
+}
+// One number a day is kept, because the detailed recordings behind it are only stored for 4 weeks.
+let OL={};
+function outlookNow(){
+  const t=todayISO(), k=t+S.updated+(meta.synced_at||'')+IV.length; if(OL.k===k) return OL.v;
+  const v=outlookOn(t), H=[]; S.outlook=S.outlook||{};
+  if(v){ if(Object.keys(W.workouts||{}).length||IV.length){S.outlook[t]=[+v.race.mid.toFixed(1),+v.now.mid.toFixed(1)];try{localStorage.setItem(SK,JSON.stringify(S))}catch(e){}}
+    for(let d='2026-11-14';d<t;d=addDays(d,7)){let s=null;for(let i=0;i<4&&!s;i++)s=S.outlook[addDays(d,-i)];if(!s){const o=outlookOn(d);if(o){s=[+o.race.mid.toFixed(1),+o.now.mid.toFixed(1)];if(addDays(d,28)>=t&&IV.length)S.outlook[d]=s}}if(s)H.push({d,a:s[0],b:s[1]})}
+    H.push({d:t,a:v.race.mid,b:v.now.mid}); v.H=H }
+  OL={k,v}; return v;
+}
+const hm=m=>{m=Math.round(m);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')};
+const odds=p=>p<0.01?'under 1 in 100':p<0.45?`about 1 in ${Math.round(1/p)}`:p>0.95?'over 9 in 10':`about ${Math.round(p*10)} in 10`;
+function outlookChart(H){
+  const w=326,h=150,lo=Math.min(325,...H.map(p=>Math.min(p.a,p.b)))-3,hi=Math.max(...H.map(p=>Math.max(p.a,p.b)))+4,n=daysBetween(H[0].d,H.at(-1).d)||1,X=d=>36+daysBetween(H[0].d,d)/n*(w-46),Y=v=>8+(v-lo)/(hi-lo)*(h-30);
+  const ln=(k,c)=>`<path d="${H.map((p,i)=>(i?'L':'M')+X(p.d).toFixed(1)+' '+Y(p[k]).toFixed(1)).join('')}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/>${H.map(p=>`<circle cx="${X(p.d).toFixed(1)}" cy="${Y(p[k]).toFixed(1)}" r="3" fill="${c}"/>`).join('')}`, L=H.at(-1);
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="Likely finish over time. Race day now ${hm(L.a)}, raced today ${hm(L.b)}, target 5:30."><line x1="36" x2="${w-10}" y1="${Y(330)}" y2="${Y(330)}" stroke="#4ade80" stroke-dasharray="4 4"/><text x="30" y="${Y(330)+4}" text-anchor="end" font-size="12" fill="#4ade80">5:30</text>${[345,360,375,390].filter(v=>v<hi-2).map(v=>`<line x1="36" x2="${w-10}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,.07)"/><text x="30" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="#a9b6cc">${hm(v)}</text>`).join('')}${ln('b','#fb923c')}${ln('a','#fff')}<text x="36" y="${h-4}" font-size="12" fill="#a9b6cc">${md(H[0].d)}</text><text x="${w-10}" y="${h-4}" text-anchor="end" font-size="12" fill="#a9b6cc">Today</text></svg>`;
+}
+function outlookCard(){
+  let o=null; try{o=outlookNow()}catch(e){}
+  const top=Math.max(370,Math.ceil(((o?o.now.mid:0)+14)/10)*10), pos=m=>Math.max(0,Math.min(100,(m-320)/(top-320)*100));
+  const row=(l,sub,mid,sd,p,c)=>`<div><div class="hd"><b style="font-size:15px">${l}</b><span style="font-size:15px;color:var(--text)"><b style="font-size:20px">${hm(mid)}</b></span></div><div class="ob" aria-hidden="true"><i style="left:${pos(mid-1.34*sd)}%;width:${pos(mid+1.34*sd)-pos(mid-1.34*sd)}%;background:${c}55"></i><u style="left:${pos(mid)}%;background:${c}"></u><s style="left:${pos(330)}%"></s></div><div class="hd xs mut"><span style="text-align:left">${sub}</span><span style="white-space:nowrap;color:var(--text)">${odds(p)}</span></div></div>`;
+  const oct=row('Where you started','Predicted Oct 21',OCT.mid,OCT.sd,0.16,'#8ea3d8');
+  if(!o) return `<section class="card">${hd('Your chance of 5:30')}${oct}<div class="sm mut">Enter an FTP and a 5K test result below to see today's numbers.</div></section>`;
+  const {now,race,f}=o, mv=(n,v)=>Math.abs(v)<0.75?`Your ${n} is on the October path.`:`Your ${n} is ${v<0?'ahead of':'behind'} the October path, worth about ${Math.round(Math.abs(v))} min.`;
+  const leg=(n,a,b,need,k)=>`<tr><th scope="row">${n}</th><td class="mut">${a}</td><td>${b}</td><td ${k?'class="orange"':''}>${need}</td></tr>`;
+  const src=(x,run)=>[x.test?`${run?'the '+(x.test.v>2400?'10K':'5K'):'the FTP test'} on ${md(x.test.p.date)}`:'',x.ev?`your ${x.ev.reps} on ${md(x.ev.d)}`:''].filter(Boolean).join(' and ');
+  return `<section class="card">${hd('Your chance of 5:30','updates with training')}
+  ${row('Race day, on current form',md(RACE)+', if the plan works',race.mid,race.sd,race.p,'#ffffff')}${row('If you raced today','Today\'s fitness',now.mid,now.sd,now.p,'#fb923c')}${oct}
+  <div class="xs mut">Green line is 5:30, and the odds are for beating it. Bars show the likely range.</div>
+  <div class="sm">${mv('bike',race.db)} ${mv('run',race.dr)}</div>
+  ${o.H&&o.H.length>2?`<div><div class="sm mut">Likely finish: <b style="color:#fff">race day</b> and <b class="orange">raced today</b></div>${outlookChart(o.H)}</div>`:''}
+  <table class="t4"><thead><tr><th scope="col">Leg</th><th scope="col">Oct 21</th><th scope="col">Today</th><th scope="col">For 5:30</th></tr></thead><tbody>${leg('Swim','34:45',mmss(now.swim*60),'34:30')}${leg('T1 + T2','8:45',mmss(now.tt*60),'8:30')}${leg('Bike',hm(OCT.bike),hm(now.bike),'3:03')}${leg('Run',hm(OCT.run),hm(now.run),'1:44',1)}</tbody></table>
+  <details><summary>How this is worked out</summary><p>FTP is taken as ${Math.round(f.ftp.v)} W, from ${src(f.ftp)}. Threshold pace is ${mmss(f.thr.v)}/mi, from ${src(f.thr,1)}. A test counts less as it gets older. The numbers you type in Setup are not used.</p><p>Today's time also counts your longest ride (${Math.round(f.long.bike)} min) and run (${Math.round(f.long.run)} min) of the last 6 weeks${f.swam?'':', and that you have not swum in that time'}. Those are the main reason it is slower than race day.</p><p>The run is your 5K fitness stretched to a half marathon, plus 10% for running off the bike. That 10%, and the cost of short long sessions, are estimates. Expect a real race to land up to 15 min either side.</p><p>As training tells us more, the race-day range gets narrower. While the likely time is slower than 5:30, that lowers the odds a little even if you are on track.</p></details></section>`;
 }
 // ── progress ──
 let allPreds=false, typing=false, predErr='';
@@ -938,8 +1012,7 @@ const predInput=(p,next)=>{const a=S.actuals[p.id];return `<label for="p-${p.id}
 const TARGETS=[{date:'2027-03-21',name:'Gate 1',ftp:212,dist:'5K',goal:1350,ids:['5k-nov','5k-g1'],ftpIds:['ftp-nov','ftp-feb','ftp-g1']},{date:'2027-06-26',name:'Gate 2',ftp:222,dist:'10K',goal:2790,ids:['oly-run','10k-g2'],ftpIds:['ftp-nov','ftp-feb','ftp-g1','ftp-g2']}];
 function vProgress(){
   const t=todayISO(), st=S.settings, hits=byDate.filter(p=>S.actuals[p.id]!=null), inr=hits.filter(p=>S.actuals[p.id]>=p.lo&&S.actuals[p.id]<=p.hi).length;
-  const pos=m=>(m-320)/40*100, fin=S.actuals['race-total'];
-  const leg=(id,n,need)=>{const p=PREDS.find(x=>x.id===id),a=S.actuals[id],h=v=>v>=3600?mmss(v).replace(/:\d\d$/,''):mmss(v);return `<tr><th scope="row">${n}</th><td class="mut">${a!=null?'<b style="color:var(--text)">'+mmss(a)+'</b>':h(p.lo)+'–'+h(p.hi)}</td><td ${id==='race-run'?'class="orange"':''}>${need}</td></tr>`};
+  const fin=S.actuals['race-total'];
   const G=TARGETS.find(g=>g.date>=t&&g.name!=='x'), run=G&&G.ids.map(i=>S.actuals[i]).filter(v=>v!=null).pop(),
     ftpT=G&&G.ftpIds.map(i=>S.actuals[i]).filter(v=>v!=null).pop(); // gates count test results, not the number typed in Setup
   const bar=(now,l,need,pc,c)=>`<div><div class="hd"><span style="font-size:15px;color:var(--text)"><b style="font-size:20px">${now}</b> ${l}</span><span>needs ${need}</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100,pc)}%;background:${c}"></i></div></div>`;
@@ -950,9 +1023,7 @@ function vProgress(){
   // HR scoring reads ~0.65 of power/pace-based load, calibrated on the week of Nov 2).
   const target={recover:21,b1:24,b2:26,b3:27,g1:26,b4:28,hold:31,trip:24,b5:44,peak:46,taper:42}[b?.id]??null, form=last?last.ctl-last.atl:0;
   const fits=Object.entries(S.fits).sort().reverse().slice(0,8);
-  return header('Progress')+`<main><section class="card"><div><h2 style="font-size:22px;line-height:1.2">${fin!=null?'You finished in '+mmss(fin):'5:30 is a stretch: about a 1 in 6 chance'}</h2><div class="sm mut" style="margin-top:4px">Predicted Oct 21 2026, before any tests. It does not update by itself.</div></div>
-  <div class="fin" role="img" aria-label="Predicted finish 5:27 to 5:52, most likely 5:39. Target 5:30."><span style="left:0;right:0;top:34px;height:12px;border-radius:6px;background:var(--line)"></span><span style="left:${pos(327)}%;width:${pos(352)-pos(327)}%;top:34px;height:12px;border-radius:6px;background:#6d86c4"></span><span style="left:${pos(339)}%;top:29px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:#fff"></span><span style="left:${pos(330)}%;top:24px;width:3px;height:32px;margin-left:-1px;background:var(--green)"></span><b class="sm" style="left:${pos(330)}%;top:0;transform:translateX(-50%);color:var(--green)">Target 5:30</b><b class="sm" style="left:${pos(339)+3}%;top:4px">Likely 5:39</b><span class="xs mut" style="left:${pos(327)}%;top:54px;transform:translateX(-50%)">5:27</span><span class="xs mut" style="left:${pos(352)}%;top:54px;transform:translateX(-50%)">5:52</span></div>
-  <table><thead><tr><th scope="col">Leg</th><th scope="col">Predicted</th><th scope="col">For 5:30</th></tr></thead><tbody>${leg('race-swim','Swim','34:30')}${leg('race-tt','Transitions','8:30')}${leg('race-bike','Bike','3:03')}${leg('race-run','Run','1:44')}</tbody></table>${fin==null?'<div class="sm orange">The run is the gap: 5:30 needs 1:44, faster than the whole predicted range.</div>':''}</section>
+  return header('Progress')+`<main>${fin!=null?`<section class="card"><h2 style="font-size:22px">You finished in ${mmss(fin)}</h2><div class="sm mut">Predicted Oct 21 2026: 5:27–5:52, most likely 5:39.</div></section>`:outlookCard()}
   ${fitCard()}
   ${G?`<section class="card">${hd(G.name,md(G.date))}${ftpT!=null?bar(Math.round(ftpT)+' W','FTP, last test',G.ftp+' W',ftpT/G.ftp*100,'var(--bike)'):`<div class="hd"><span style="font-size:15px;color:var(--text)">FTP: no test yet</span><span>needs ${G.ftp} W</span></div>`}${run!=null?bar(mmss(run),G.dist+', last test',mmss(G.goal),G.goal/run*100,'var(--run)'):`<div class="hd"><span style="font-size:15px;color:var(--text)">${G.dist}: no result yet</span><span>needs ${mmss(G.goal)}</span></div>`}</section>`:gateDate?`<section class="card">${hd(esc(gateDate.label),md(gateDate.date))}<div>${esc(gateDate.crit)}</div></section>`:''}
   ${nxt?`<section class="card">${hd(nxt.date<t?'Result to enter':'Next test',fd(nxt.date))}${group.map(p=>`<div>${esc(p.m)}<span class="sub">Predicted ${rangeTxt(p)}${p.note?' · '+esc(p.note):''}</span></div>`).join('')}
@@ -1005,6 +1076,7 @@ function summaryText(n=28){
   out.push(`Settings: FTP ${st.ftp} W (${st.ftpSource||'–'}), threshold pace ${ANALYZE.pace(1609.344/st.thrPace)}, CSS ${st.css} s/100m, LTHR ${st.lthr}, resting HR ${st.rhr}, max HR bike ${st.hrmaxBike} / run ${st.hrmaxRun}.`);
   if((S.setLog||[]).length>1) out.push('Settings changes: '+S.setLog.slice(1).map((e,i)=>{const p=S.setLog[i];const ch=[];if(e.ftp!==p.ftp)ch.push(`FTP ${p.ftp}→${e.ftp} W`);if(e.thrPace!==p.thrPace)ch.push(`threshold pace ${ANALYZE.pace(1609.344/p.thrPace)}→${ANALYZE.pace(1609.344/e.thrPace)}`);if(e.lthr!==p.lthr)ch.push(`LTHR ${p.lthr}→${e.lthr}`);if(e.css!==p.css)ch.push(`CSS ${p.css}→${e.css}`);return `${e.from}: ${ch.join(', ')}`}).join(' · ')+'. Sessions are graded against the targets in force on their day.');
   try{const c=fitCheck();out.push(`Heart-rate check, last 4 weeks. FTP: ${fitText(c.bike,'bike')} Threshold pace: ${fitText(c.run,'run')}${c.easy?` Easy runs: ${Math.round(c.easy.avg)} bpm average, ${c.easy.over} of ${c.easy.n} over ${EASYCAP(st)}.`:''}`)}catch(e){}
+  try{const o=outlookOn(end);if(o)out.push(`Outlook: race day ${hm(o.race.mid)} (${odds(o.race.p)} for 5:30), if raced today ${hm(o.now.mid)}. Based on FTP ${Math.round(o.f.ftp.v)} W, threshold pace ${mmss(o.f.thr.v)}/mi.`)}catch(e){}
   const now=at(end), then=at(addDays(end,-28));
   if(now) out.push(`Load (hrTSS model): fitness ${f1(now.ctl)}, fatigue ${f1(now.atl)}, form ${f1(now.ctl-now.atl)}${then?`; 4 weeks ago fitness ${f1(then.ctl)}, fatigue ${f1(then.atl)}`:''}.`);
   const wk=[];for(let m=mondayOf(start);m<=end;m=addDays(m,7)){let t=0;for(let i=0;i<7;i++){const p=at(addDays(m,i));if(p)t+=p.load}wk.push(`${m}: ${r0(t)}`)}
