@@ -104,7 +104,7 @@ svg text{font-family:inherit}
 <input type="file" id="csv-file" accept=".csv" multiple hidden>
 <input type="file" id="json-file" accept=".json" hidden>
 <script src="plan.js?v=11"></script>
-<script src="fit.js?v=4"></script><script src="analyze.js?v=9"></script>
+<script src="fit.js?v=4"></script><script src="analyze.js?v=10"></script>
 <script>
 "use strict";
 const {BLOCKS,GATES,blockFor,sessionsFor:baseSessions,T,iso,addDays,daysBetween,D}=window.PLAN;
@@ -883,6 +883,40 @@ function vData(){
   <section class="card">${hd('Zones, last 4 weeks',['GREEN','AMBER','RED'].filter(z=>zc[z]).map(z=>zc[z]+' '+z.toLowerCase()).join(', '))}<div class="cal">${'MTWTFSS'.split('').map(x=>`<span>${x}</span>`).join('')}${cells}</div></section>
   <section class="card"><details><summary style="font-size:15px;font-weight:600;color:var(--text)">How zones are decided</summary><p><b class="warn">Amber:</b> 7-day HRV under the band, or today's HRV more than 1 SD low, or sleep under 5.5 h. Your workout stays the same.</p><p><b style="color:#fca5a5">Red:</b> two of these: HRV more than 1.5 SD low, resting HR 7 or more above normal, sleep under 4.5 h. Or 7-day HRV below the band with 7-day resting HR 3 above normal. You see the original next to an easier version and pick.</p><p>Normal is your 60-day average, ± half a standard deviation. Rules v1, re-tested at Gate 1 against ride quality.</p></details></section></main>`;
 }
+// ── Do the targets fit? Last 4 weeks of HR against power and pace, compared with the numbers in Setup ──
+// Suggests, never applies: the change is made with a button. Steps are capped at 3% and at least 14 days apart.
+const EASYCAP=st=>Math.round(st.lthr*0.89);
+function fitCheck(){
+  const st=S.settings, t=todayISO(), since=addDays(t,-28), out={}, lastCh=k=>{const L=S.setLog||[];for(let i=L.length-1;i>0;i--)if(L[i][k]!==L[i-1][k])return L[i].from;return null};
+  const get=type=>{const seen=new Set(),o=[];for(let d=since;d<=t;d=addDays(d,1))doneFor(d).filter(c=>c.type===type).forEach(c=>{const raw=IV.find(a=>a.id===c.id);if(type==='run'&&/treadmill|virtual/i.test((raw&&raw.type||'')+' '+(c.label||'')))return;const x=streamOf(c);if(x&&!seen.has(x)){seen.add(x);o.push(x)}});return o};
+  const one=(type,k,key,cur)=>{
+    const ss=get(type), r=ANALYZE.atThreshold(ss,k,st.lthr), ch=lastCh(key), recent=ch&&daysBetween(ch,t)<14; r.changed=recent?ch:null;
+    if(r.v==null) return r;
+    // best 20 minutes already done: threshold can't be below about 95% of it
+    const best=Math.max(0,...ss.map(x=>{const w=ANALYZE.bestWindows(x[k],Math.round(1200/(x.dt||5)),1)[0];return w?w.v:0}))*0.95;
+    r.dir=r.lo>cur?1:r.hi<cur&&best<cur?-1:0; r.next=r.dir?Math.max(cur*0.97,Math.min(cur*1.03,r.v)):null; return r};
+  out.bike=one('bike','w','ftp',st.ftp); out.run=one('run','v','thrPace',1609.344/st.thrPace);
+  const e=[];for(let d=since;d<=t;d=addDays(d,1))matchDay(d).forEach(({s,auto})=>{if(auto&&auto.hr&&s.type==='run'&&!s.key&&!s.intensity&&!s.test)e.push(auto.hr)});
+  out.easy=e.length?{n:e.length,avg:e.reduce((a,b)=>a+b,0)/e.length,over:e.filter(h=>h>EASYCAP(st)).length}:null;
+  return out;
+}
+function fitText(r,k){
+  const st=S.settings, bike=k==='bike', f=v=>bike?Math.round(v)+' W':mmss(1609.344/v)+'/mi', what=bike?'rides':'outdoor runs';
+  if(r.why==='few') return `Not enough yet: ${r.n} usable ${r.n===1?what.slice(0,-1):what} with steady ${bike?'power':'pace'} and heart rate in 4 weeks. Needs 4.`;
+  if(r.why==='narrow') return `Can't tell yet: the last 4 weeks need both easy and near-threshold efforts, long enough for heart rate to settle.`;
+  if(r.why) return `Your ${what} disagree with each other too much to give a number.`;
+  const rg=bike?`${Math.round(r.lo)}–${Math.round(r.hi)} W`:`${mmss(1609.344/r.hi)}–${mmss(1609.344/r.lo)}/mi`;
+  return `Your heart rate points to ${rg}, from ${r.n} ${what}.`+(r.dir&&r.changed?` You changed this on ${md(r.changed)}; give it two weeks.`:r.dir>0?' You look fitter than your target.':r.dir<0?' Your target looks a bit high. Heat, illness or tiredness can also cause this.':'');
+}
+function fitCard(){
+  let c; try{c=fitCheck()}catch(e){return ''}
+  const st=S.settings, row=(k,l,cur)=>{const r=c[k], go=r.dir&&!r.changed, nv=go?(k==='bike'?Math.round(r.next):Math.round(1609.344/r.next)):null, same=go&&nv===(k==='bike'?st.ftp:st.thrPace);
+    return `<div><div class="row"><span class="g"><b>${l}: ${cur}</b></span>${r.v!=null&&!r.dir?`<span class="ok">${ic('check',16)}Fits</span>`:''}</div><div class="sm mut">${esc(fitText(r,k))}</div>${go&&!same?`<button class="b" style="width:100%;margin-top:8px" data-a="usefit" data-v="${k}" data-n="${nv}">Change to ${k==='bike'?nv+' W':mmss(nv)+'/mi'}</button>`:''}</div>`};
+  const cap=EASYCAP(st), z=c.easy, need=104*60/13.1094-20, gap=Math.round(st.thrPace-need); // race pace = threshold + 20 s/mi, as in plan.js
+  return `<section class="card">${hd('Do your targets fit you now?','last 4 weeks')}${row('bike','FTP',st.ftp+' W')}${row('run','Threshold pace',mmss(st.thrPace)+'/mi')}
+  ${z?`<div><b>Easy runs: ${Math.round(z.avg)} bpm average</b><div class="sm mut">${z.over*2>z.n?`${z.over} of ${z.n} were over ${cap} bpm. Slow down on easy days, even if the pace is below target.`:`${z.n-z.over} of ${z.n} at or under ${cap} bpm, so they were easy enough.`}</div></div>`:''}
+  <div class="sm mut" style="border-top:1px solid var(--line);padding-top:10px">${gap>0?`A 1:44 race run needs a threshold pace near ${mmss(need)}/mi. That is ${gap} s/mi faster than your current setting.`:'Your threshold pace is already fast enough for a 1:44 race run.'}</div></section>`;
+}
 // ── progress ──
 let allPreds=false, typing=false, predErr='';
 const byDate=[...PREDS].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
@@ -907,6 +941,7 @@ function vProgress(){
   return header('Progress')+`<main><section class="card"><div><h2 style="font-size:22px;line-height:1.2">${fin!=null?'You finished in '+mmss(fin):'5:30 is a stretch: about a 1 in 6 chance'}</h2><div class="sm mut" style="margin-top:4px">Predicted Oct 21 2026, before any tests. It does not update by itself.</div></div>
   <div class="fin" role="img" aria-label="Predicted finish 5:27 to 5:52, most likely 5:39. Target 5:30."><span style="left:0;right:0;top:34px;height:12px;border-radius:6px;background:var(--line)"></span><span style="left:${pos(327)}%;width:${pos(352)-pos(327)}%;top:34px;height:12px;border-radius:6px;background:#6d86c4"></span><span style="left:${pos(339)}%;top:29px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:#fff"></span><span style="left:${pos(330)}%;top:24px;width:3px;height:32px;margin-left:-1px;background:var(--green)"></span><b class="sm" style="left:${pos(330)}%;top:0;transform:translateX(-50%);color:var(--green)">Target 5:30</b><b class="sm" style="left:${pos(339)+3}%;top:4px">Likely 5:39</b><span class="xs mut" style="left:${pos(327)}%;top:54px;transform:translateX(-50%)">5:27</span><span class="xs mut" style="left:${pos(352)}%;top:54px;transform:translateX(-50%)">5:52</span></div>
   <table><thead><tr><th scope="col">Leg</th><th scope="col">Predicted</th><th scope="col">For 5:30</th></tr></thead><tbody>${leg('race-swim','Swim','34:30')}${leg('race-tt','Transitions','8:30')}${leg('race-bike','Bike','3:03')}${leg('race-run','Run','1:44')}</tbody></table>${fin==null?'<div class="sm orange">The run is the gap: 5:30 needs 1:44, faster than the whole predicted range.</div>':''}</section>
+  ${fitCard()}
   ${G?`<section class="card">${hd(G.name,md(G.date))}${bar(st.ftp+' W','FTP',G.ftp+' W',st.ftp/G.ftp*100,'var(--bike)')}${run!=null?bar(mmss(run),G.dist,mmss(G.goal),G.goal/run*100,'var(--run)'):`<div class="hd"><span style="font-size:15px;color:var(--text)">${G.dist}: no result yet</span><span>needs ${mmss(G.goal)}</span></div>`}</section>`:gateDate?`<section class="card">${hd(esc(gateDate.label),md(gateDate.date))}<div>${esc(gateDate.crit)}</div></section>`:''}
   ${nxt?`<section class="card">${hd(nxt.date<t?'Result to enter':'Next test',fd(nxt.date))}${group.map(p=>`<div>${esc(p.m)}<span class="sub">Predicted ${rangeTxt(p)}${p.note?' · '+esc(p.note):''}</span></div>`).join('')}
   ${typing?`${group.map(p=>predInput(p,1)).join('')}${predErr?`<div class="err">${esc(predErr)}</div>`:''}<div class="btns"><button class="b" data-a="typing">Close</button><button class="b pri" data-a="savepred">Save result</button></div>`:`<div class="btns"><button class="b pri" data-a="fit">Upload FIT file</button><button class="b" data-a="typing">Type result</button></div>`}</section>`:''}
@@ -957,6 +992,7 @@ function summaryText(n=28){
   out.push(`Race: IRONMAN 70.3 NC, Oct 16 2027, target 5:30. Block now: ${b?b.name+' ('+b.id+')':'–'}.`);
   out.push(`Settings: FTP ${st.ftp} W (${st.ftpSource||'–'}), threshold pace ${ANALYZE.pace(1609.344/st.thrPace)}, CSS ${st.css} s/100m, LTHR ${st.lthr}, resting HR ${st.rhr}, max HR bike ${st.hrmaxBike} / run ${st.hrmaxRun}.`);
   if((S.setLog||[]).length>1) out.push('Settings changes: '+S.setLog.slice(1).map((e,i)=>{const p=S.setLog[i];const ch=[];if(e.ftp!==p.ftp)ch.push(`FTP ${p.ftp}→${e.ftp} W`);if(e.thrPace!==p.thrPace)ch.push(`threshold pace ${ANALYZE.pace(1609.344/p.thrPace)}→${ANALYZE.pace(1609.344/e.thrPace)}`);if(e.lthr!==p.lthr)ch.push(`LTHR ${p.lthr}→${e.lthr}`);if(e.css!==p.css)ch.push(`CSS ${p.css}→${e.css}`);return `${e.from}: ${ch.join(', ')}`}).join(' · ')+'. Sessions are graded against the targets in force on their day.');
+  try{const c=fitCheck();out.push(`Heart-rate check, last 4 weeks. FTP: ${fitText(c.bike,'bike')} Threshold pace: ${fitText(c.run,'run')}${c.easy?` Easy runs: ${Math.round(c.easy.avg)} bpm average, ${c.easy.over} of ${c.easy.n} over ${EASYCAP(st)}.`:''}`)}catch(e){}
   const now=at(end), then=at(addDays(end,-28));
   if(now) out.push(`Load (hrTSS model): fitness ${f1(now.ctl)}, fatigue ${f1(now.atl)}, form ${f1(now.ctl-now.atl)}${then?`; 4 weeks ago fitness ${f1(then.ctl)}, fatigue ${f1(then.atl)}`:''}.`);
   const wk=[];for(let m=mondayOf(start);m<=end;m=addDays(m,7)){let t=0;for(let i=0;i<7;i++){const p=at(addDays(m,i));if(p)t+=p.load}wk.push(`${m}: ${r0(t)}`)}
@@ -1013,6 +1049,7 @@ document.addEventListener('click',async e=>{
   else if(a==='back'){view=view==='log'?'today':prevView;msg='';scrollTo(0,0)}
   else if(a==='day'){curDate=addDays(curDate,+v);moveOpen=null}
   else if(a==='goto'){curDate=v;moveOpen=null;if(view!=='today'){view='today';scrollTo(0,0)}}
+  else if(a==='usefit'){const n=+el.dataset.n;if(v==='bike'){S.settings.ftp=n;S.settings.ftpSource='from heart rate and power, '+todayISO()}else S.settings.thrPace=n;noteSettings();save()}
   else if(a==='blocks'){blocksOpen=!blocksOpen}
   else if(a==='recn'){recN=recN===28?60:28}
   else if(a==='preds'){allPreds=!allPreds}

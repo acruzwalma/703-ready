@@ -155,7 +155,31 @@ function analyze(s,c,stream,st,ctx){
   if(!out.bits.length) out.head='Done';
   return out;
 }
-const API={analyze,goalOf,bestWindows,pace};
+// Power (or speed) at threshold heart rate, estimated from ordinary workouts.
+// Uses steady 5-minute blocks after the first 10 min, HR from the last 3 min of each (it lags the effort), and
+// stops at 75 min so late drift doesn't count. HR is fitted against effort and read off at LTHR.
+// The range comes from leaving out one workout at a time: if one day moves the answer a lot, the range is wide.
+function steadyBlocks(st,k){
+  const a=st&&st[k], h=st&&st.hr, dt=(st&&st.dt)||5, out=[]; if(!a||!h) return out;
+  const N=Math.round(300/dt), q=Math.round(30/dt), H=Math.round(180/dt), end=Math.min(a.length,h.length,Math.round(4500/dt));
+  for(let i=Math.round(600/dt);i+N<=end;){
+    const x=a.slice(i,i+N), y=h.slice(i+N-H,i+N), m=x.reduce((s,v)=>s+(v||0),0)/N, p=[];
+    for(let j=0;j+q<=N;j+=q) p.push(x.slice(j,j+q).reduce((s,v)=>s+(v||0),0)/q);
+    const sd=Math.sqrt(p.reduce((s,v)=>s+(v-m)**2,0)/p.length);
+    if(m>(k==='w'?60:1.8)&&sd/m<0.07&&y.every(v=>v>80&&v<215)){out.push({x:m,y:y.reduce((s,v)=>s+v,0)/H});i+=N} else i+=q;
+  }
+  return out;
+}
+function atThreshold(streams,k,lthr){
+  const g=streams.map(s=>steadyBlocks(s,k)).filter(b=>b.length), all=g.flat(), ys=all.map(b=>b.y), n=g.length;
+  const fit=bs=>{const c=bs.length,mx=bs.reduce((s,b)=>s+b.x,0)/c,my=bs.reduce((s,b)=>s+b.y,0)/c;let sxy=0,sxx=0;bs.forEach(b=>{sxy+=(b.x-mx)*(b.y-my);sxx+=(b.x-mx)**2});const sl=sxy/sxx;return sl>0?mx+(lthr-my)/sl:NaN};
+  if(n<4||all.length<12) return {n,why:'few'};
+  if(Math.max(...ys)<lthr*0.9||Math.max(...ys)-Math.min(...ys)<15) return {n,why:'narrow'};
+  const v=fit(all), jk=g.map((_,i)=>fit(g.filter((_,j)=>j!==i).flat())); if(![v,...jk].every(Number.isFinite)) return {n,why:'noisy'};
+  const mj=jk.reduce((a,b)=>a+b,0)/n, se=Math.sqrt((n-1)/n*jk.reduce((s,x)=>s+(x-mj)**2,0)), e=Math.max(2*se,v*0.02);
+  return e/v>0.07?{n,why:'noisy'}:{n,v,lo:v-e,hi:v+e};
+}
+const API={atThreshold,analyze,goalOf,bestWindows,pace};
 if(typeof window!=='undefined') window.ANALYZE=API;
 if(typeof module!=='undefined') module.exports=API;
 })();
