@@ -104,7 +104,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:12px;margin-top:6px}
 <input type="file" id="csv-file" accept=".csv" multiple hidden>
 <input type="file" id="json-file" accept=".json" hidden>
 <script src="plan.js?v=10"></script>
-<script src="fit.js?v=4"></script><script src="analyze.js?v=7"></script>
+<script src="fit.js?v=4"></script><script src="analyze.js?v=8"></script>
 <script>
 "use strict";
 const {BLOCKS,GATES,blockFor,sessionsFor:baseSessions,T,iso,addDays,daysBetween,D}=window.PLAN;
@@ -590,9 +590,19 @@ function matchRaw(date){
 }
 // Workouts done in the previous 3 days that matched nothing (e.g. a run on a rest day) count toward a later
 // session of the same type, within 3 days, so you are not told to repeat it. Done/Skip still override.
+const wkey=c=>c.day+'|'+(c.id||c.t0||Math.round(c.min||0));
 function matchDay(date){
   const start=addDays(date,-6), end=addDays(date,2), days={};
   for(let d=start;d<=end;d=addDays(d,1)) days[d]=matchRaw(d);
+  // 0) Picked by hand ("Use another workout"): that workout counts for this session, and whatever it
+  //    was matched to before is free again for the steps below.
+  const all=[];
+  for(const d in days){days[d].items.forEach(x=>{if(x.auto)all.push({c:x.auto,holder:x,d})});days[d].left.forEach(c=>all.push({c,holder:null,d}))}
+  for(const d in days) days[d].items.forEach(x=>{const k=x.manual&&x.manual.use; if(!k) return;
+    const f=all.find(o=>wkey(o.c)===k); if(!f||f.holder===x) return;
+    if(f.holder) f.holder.auto=null; else {const L=days[f.d].left,j=L.indexOf(f.c); if(j>=0)L.splice(j,1);}
+    if(x.auto){const o=all.find(o=>o.c===x.auto); if(o){o.holder=null; days[o.d].left.push(o.c);}}
+    x.auto=f.c; x.picked=true; f.holder=x;});
   // 1) Late: a workout that matched nothing on its own day first fills a session missed in the 2 days
   //    before it (Friday's run done on Saturday counts for Friday, and Sunday's run is still open).
   for(let d=start;d<=end;d=addDays(d,1)) for(const c of [...days[d].left]){
@@ -652,13 +662,13 @@ function vToday(){
   }
   if(!all.length) html+=`<div class="card muted">Nothing planned.</div>`;
   if(all.length&&all.every(s=>s.type==='rest')) html+=`<div class="sess"><div class="t">Rest</div><div class="d">${esc(all[0].detail)}${D(d).getDay()===3&&all[0].detail==='Off.'?' Date night with Sam.':''}</div></div>`;
-  items.forEach(({s,i,auto,manual,early,late})=>{
+  items.forEach(({s,i,auto,manual,early,late,picked})=>{
     const capped=(r.zone==='AMBER'&&s.intensity)||(r.zone==='RED'&&s.type!=='rest');
-    const status=manual?.status==='skip'?`<span class="skip">Skipped${manual.note?': '+esc(manual.note):''}</span>`:manual?.status==='done'?`<span class="done">Done${manual.rpe?' · RPE '+manual.rpe:''}${manual.note?' · '+esc(manual.note):''}</span>`:auto?`<span class="done">Done${early?' '+dayName(early)+' (already counted)':late?' '+dayName(late)+' (late)':''} (${auto.src}): ${Math.round(auto.min)} min${auto.hr?' · '+Math.round(auto.hr)+' bpm':''}${auto.np?' · NP '+Math.round(auto.np)+' W':auto.w?' · '+Math.round(auto.w)+' W':''}</span>`:'<span class="faint">Not done yet</span>';
+    const status=manual?.status==='skip'&&!manual.use?`<span class="skip">Skipped${manual.note?': '+esc(manual.note):''}</span>`:manual?.status==='done'?`<span class="done">Done${manual.rpe?' · RPE '+manual.rpe:''}${manual.note?' · '+esc(manual.note):''}</span>`:auto?`<span class="done">Done${picked?' '+dayName(auto.day)+' (picked)':early?' '+dayName(early)+' (already counted)':late?' '+dayName(late)+' (late)':''} (${auto.src}): ${Math.round(auto.min)} min${auto.hr?' · '+Math.round(auto.hr)+' bpm':''}${auto.np?' · NP '+Math.round(auto.np)+' W':auto.w?' · '+Math.round(auto.w)+' W':''}</span>`:'<span class="faint">Not done yet</span>';
     html+=`<div class="sess ${s.type}"><div class="t">${esc(s.title)}${s.key?'<span class="tag key">KEY</span>':''}${s.test?'<span class="tag test">TEST</span>':''}${s.movedFrom?`<span class="tag capped">MOVED FROM ${dayName(s.movedFrom).toUpperCase()}</span>`:''}${s.swapped?'<span class="tag capped">SWAPPED</span>':''}${capped?`<span class="tag capped">${r.zone==='RED'?'REST TODAY':'CAP Z2'}</span>`:''}</div>
     ${s.min?`<div class="tiny muted" style="margin-top:2px">${s.min} min total</div>`:''}${stepsHTML(s)}${progressHTML(s,d)}${purposeHTML(s)}${capped?`<div class="d" style="color:var(--amber)">${r.zone==='RED'?'Red: rest, or 30 min Zone 1.':`Amber: same ${s.min} min, all of it at ${T(st).Z2()} or easy pace. Move this key session to tomorrow if you can.`}</div>`:''}
     <div class="st">${status}</div>${!auto&&!manual?effortHTML(s,d):''}${auto&&manual?.status!=='skip'?reviewHTML(s,auto,manual,d):''}
-    <div class="row wrap" style="margin-top:8px;gap:6px">${!auto&&!manual&&(()=>{try{return stepsFor(s).some(o=>o.t>0)}catch(e){return false}})()?`<button class="btn sm" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:700" data-a="play" data-i="${i}">▶ Start workout</button>`:''}<button class="btn sm ok" data-a="done" data-i="${i}">Done</button><button class="btn sm" data-a="skip" data-i="${i}">Skip</button><button class="btn sm" data-a="note" data-i="${i}">RPE / note</button>${manual?`<button class="btn sm" data-a="clear" data-i="${i}">Clear</button>`:''}</div></div>`;
+    <div class="row wrap" style="margin-top:8px;gap:6px">${!auto&&!manual&&(()=>{try{return stepsFor(s).some(o=>o.t>0)}catch(e){return false}})()?`<button class="btn sm" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:700" data-a="play" data-i="${i}">▶ Start workout</button>`:''}<button class="btn sm ok" data-a="done" data-i="${i}">Done</button><button class="btn sm" data-a="skip" data-i="${i}">Skip</button><button class="btn sm" data-a="note" data-i="${i}">RPE / note</button>${s.type!=='rest'?`<button class="btn sm" data-a="pick" data-i="${i}">Use another workout</button>`:''}${manual?`<button class="btn sm" data-a="clear" data-i="${i}">Clear</button>`:''}</div></div>`;
   });
   if(b) html+=`<div class="tiny faint" style="margin:4px 2px 10px">${esc(b.name)} · ${esc(b.focus)}</div>`;
   const extra=matchRaw(d).left; if(extra.length) html+=`<div class="card"><div class="kicker">Also recorded</div>${extra.map(c=>`<div class="small">${esc(c.label)} · ${Math.round(c.min||0)} min${c.hr?' · '+Math.round(c.hr)+' bpm':''} <span class="faint">(${c.src})</span></div>`).join('')}</div>`;
@@ -809,6 +819,11 @@ document.addEventListener('click',async e=>{
   else if(a==='skip'){const n=prompt('Why skip? (optional)')||'';lg()[i]={status:'skip',note:n};save()}
   else if(a==='note'){const r=prompt('RPE 1–10 (optional)',lg()[i]?.rpe||'');const n=prompt('Note (optional)',lg()[i]?.note||'');lg()[i]={...(lg()[i]||{}),status:lg()[i]?.status||'done',rpe:r?+r:null,note:n||''};save()}
   else if(a==='clear'){delete lg()[i];save()}
+  else if(a==='pick'){const s=sessionsFor(curDate).filter(x=>x.type!=='rest')[+i]; const want=wantFor(s), opts=[];
+    for(let k=-2;k<=2;k++){const d=addDays(curDate,k); doneFor(d).forEach(c=>{c.day=d; if(want.includes(c.type))opts.push(c)});}
+    if(!opts.length){alert('No matching workouts recorded within 2 days of this one.');return}
+    const n=prompt('Which workout counts for "'+s.title+'"?\n\n'+opts.map((c,j)=>`${j+1}. ${dayName(c.day)} · ${c.label} · ${Math.round(c.min||0)} min${c.dist_m?' · '+(c.dist_m/1609.344).toFixed(1)+' mi':''}${c.hr?' · '+Math.round(c.hr)+' bpm':''} (${c.src})`).join('\n')+'\n\nType its number:');
+    const c=opts[(parseInt(n)||0)-1]; if(!c) return; lg()[i]={use:wkey(c)}; weekCache={}; save()}
   else if(a==='fit'){document.getElementById('fit-file').click();return}
   else if(a==='csv'){document.getElementById('csv-file').click();return}
   else if(a==='import'){document.getElementById('json-file').click();return}

@@ -142,7 +142,7 @@ function analyze(s,c,stream,st,ctx){
       const p=c.min*60/(c.dist_m/1609.344); p<g.easy.fast-5?bad(`Avg ${mmss(p)}/mi: faster than easy`):good(`Avg ${mmss(p)}/mi`);
     } else {
       const cap=Math.round(st.lthr*0.89);
-      if(pReps.length) info('No pace data (no GPS file), so the reps can’t be checked. Record runs on a Garmin to get this.');
+      if(pReps.length) info('No pace data (no GPS file), so the reps can’t be checked. Record runs with the Apple Watch Workout app (synced by Intervals Companion) to get this.');
       else if(c.hr){ c.hr>cap+3?bad(`Avg HR ${Math.round(c.hr)}: above the easy cap (~${cap}). Slow down.`):good(`Avg HR ${Math.round(c.hr)}, under the easy cap (~${cap})`); }
     }
   }
