@@ -885,22 +885,33 @@ function vData(){
 }
 // ── Do the targets fit? Last 4 weeks of HR against power and pace, compared with the numbers in Setup ──
 // Suggests, never applies: the change is made with a button. Steps are capped at 3% and at least 14 days apart.
+// The latest long threshold session (reps of 6 min or more near threshold): did the reps reach their target?
+// Heart rate can look low on a day the legs can't hold the effort, so a miss here blocks a raise.
+function lastThreshold(type){
+  for(let d=todayISO(),k=0;k<28;d=addDays(d,-1),k++)for(const {s,auto,manual} of matchDay(d)){
+    if(!auto||s.type!==type||s.test) continue; const st=s.st||S.settings, r=ANALYZE.goalOf(s,st).reps.find(x=>x.unit===(type==='run'?'pace':'w')&&x.sec>=360);
+    if(!r||(type==='run'?st.thrPace/((r.lo+r.hi)/2):(r.lo+r.hi)/2/st.ftp)<0.93) continue;
+    const b=(ANALYZE.analyze(s,auto,streamOf(auto),st,manual||null).bits||[]).find(b=>/^[✓⚠] \d+ × \d+/.test(b)); if(!b) continue;
+    return {d,miss:b.startsWith('⚠')&&/under|slower/.test(b),reps:`${r.n} × ${r.sec/60} min`}}
+  return null;
+}
 const EASYCAP=st=>Math.round(st.lthr*0.89);
 function fitCheck(){
   const st=S.settings, t=todayISO(), since=addDays(t,-28), out={}, lastCh=k=>{const L=S.setLog||[];for(let i=L.length-1;i>0;i--)if(L[i][k]!==L[i-1][k])return L[i].from;return null};
   const get=type=>{const seen=new Set(),o=[];for(let d=since;d<=t;d=addDays(d,1))doneFor(d).filter(c=>c.type===type).forEach(c=>{const raw=IV.find(a=>a.id===c.id);if(type==='run'&&/treadmill|virtual/i.test((raw&&raw.type||'')+' '+(c.label||'')))return;const x=streamOf(c);if(x&&!seen.has(x)){seen.add(x);o.push(x)}});return o};
   const one=(type,k,key,cur)=>{
-    const ss=get(type), r=ANALYZE.atThreshold(ss,k,st.lthr), ch=lastCh(key), recent=ch&&daysBetween(ch,t)<14; r.changed=recent?ch:null;
+    const ss=get(type), r=ANALYZE.atThreshold(ss,k,st.lthr), ch=lastCh(key), recent=ch&&daysBetween(ch,t)<14; r.changed=recent?ch:null; r.last=lastThreshold(type);
     if(r.v==null) return r;
     // best 20 minutes already done: threshold can't be below about 95% of it
     const best=Math.max(0,...ss.map(x=>{const w=ANALYZE.bestWindows(x[k],Math.round(1200/(x.dt||5)),1)[0];return w?w.v:0}))*0.95;
-    r.dir=r.lo>cur?1:r.hi<cur&&best<cur?-1:0; r.next=r.dir?Math.max(cur*0.97,Math.min(cur*1.03,r.v)):null; return r};
+    r.dir=r.lo>cur?(r.last&&r.last.miss?0:1):r.hi<cur&&best<cur?-1:0; r.next=r.dir?Math.max(cur*0.97,Math.min(cur*1.03,r.v)):null; return r};
   out.bike=one('bike','w','ftp',st.ftp); out.run=one('run','v','thrPace',1609.344/st.thrPace);
   const e=[];for(let d=since;d<=t;d=addDays(d,1))matchDay(d).forEach(({s,auto})=>{if(auto&&auto.hr&&s.type==='run'&&!s.key&&!s.intensity&&!s.test)e.push(auto.hr)});
   out.easy=e.length?{n:e.length,avg:e.reduce((a,b)=>a+b,0)/e.length,over:e.filter(h=>h>EASYCAP(st)).length}:null;
   return out;
 }
-function fitText(r,k){
+function fitText(r,k){return fitBase(r,k)+(r.last&&r.last.miss?` On ${md(r.last.d)} the ${r.last.reps} reps fell short of target, so ${k==='bike'?'FTP':'threshold pace'} shouldn't go up yet.`:'')}
+function fitBase(r,k){
   const st=S.settings, bike=k==='bike', f=v=>bike?Math.round(v)+' W':mmss(1609.344/v)+'/mi', what=bike?'rides':'outdoor runs';
   if(r.why==='few') return `Not enough yet: ${r.n} usable ${r.n===1?what.slice(0,-1):what} with steady ${bike?'power':'pace'} and heart rate in 4 weeks. Needs 4.`;
   if(r.why==='narrow') return `Can't tell yet: the last 4 weeks need both easy and near-threshold efforts, long enough for heart rate to settle.`;
@@ -911,11 +922,11 @@ function fitText(r,k){
 function fitCard(){
   let c; try{c=fitCheck()}catch(e){return ''}
   const st=S.settings, row=(k,l,cur)=>{const r=c[k], go=r.dir&&!r.changed, nv=go?(k==='bike'?Math.round(r.next):Math.round(1609.344/r.next)):null, same=go&&nv===(k==='bike'?st.ftp:st.thrPace);
-    return `<div><div class="row"><span class="g"><b>${l}: ${cur}</b></span>${r.v!=null&&!r.dir?`<span class="ok">${ic('check',16)}Fits</span>`:''}</div><div class="sm mut">${esc(fitText(r,k))}</div>${go&&!same?`<button class="b" style="width:100%;margin-top:8px" data-a="usefit" data-v="${k}" data-n="${nv}">Change to ${k==='bike'?nv+' W':mmss(nv)+'/mi'}</button>`:''}</div>`};
-  const cap=EASYCAP(st), z=c.easy, need=104*60/13.1094-20, gap=Math.round(st.thrPace-need); // race pace = threshold + 20 s/mi, as in plan.js
+    return `<div><div class="row"><span class="g"><b>${l}: ${cur}</b></span>${r.v!=null&&!r.dir&&!(r.last&&r.last.miss)?`<span class="ok">${ic('check',16)}Fits</span>`:''}</div><div class="sm mut">${esc(fitText(r,k))}</div>${go&&!same?`<button class="b" style="width:100%;margin-top:8px" data-a="usefit" data-v="${k}" data-n="${nv}">Change to ${k==='bike'?nv+' W':mmss(nv)+'/mi'}</button>`:''}</div>`};
+  const cap=EASYCAP(st), z=c.easy, need=104*60/13.1094-20, k5=['5k-g1','5k-nov'].map(i=>S.actuals[i]).find(v=>v!=null), now5=k5!=null?k5/3.10686+22:st.thrPace, gap=Math.round(now5-need); // 5K pace = threshold − 22; // race pace = threshold + 20 s/mi, as in plan.js
   return `<section class="card">${hd('Do your targets fit you now?','last 4 weeks')}${row('bike','FTP',st.ftp+' W')}${row('run','Threshold pace',mmss(st.thrPace)+'/mi')}
   ${z?`<div><b>Easy runs: ${Math.round(z.avg)} bpm average</b><div class="sm mut">${z.over*2>z.n?`${z.over} of ${z.n} were over ${cap} bpm. Slow down on easy days, even if the pace is below target.`:`${z.n-z.over} of ${z.n} at or under ${cap} bpm, so they were easy enough.`}</div></div>`:''}
-  <div class="sm mut" style="border-top:1px solid var(--line);padding-top:10px">${gap>0?`A 1:44 race run needs a threshold pace near ${mmss(need)}/mi. That is ${gap} s/mi faster than your current setting.`:'Your threshold pace is already fast enough for a 1:44 race run.'}</div></section>`;
+  <div class="sm mut" style="border-top:1px solid var(--line);padding-top:10px">${gap>0?`A 1:44 race run needs a threshold pace near ${mmss(need)}/mi. ${k5!=null?`Your last 5K test (${mmss(k5)}) points to ${mmss(now5)}`:`Your setting is ${mmss(now5)}`}, so ${gap} s/mi to gain.`:'Your last 5K test is already fast enough for a 1:44 race run, if the endurance holds.'}</div></section>`;
 }
 // ── progress ──
 let allPreds=false, typing=false, predErr='';
@@ -924,12 +935,13 @@ const lowBetter=p=>['time','pace','css'].includes(p.kind);
 const verdict=(p,a)=>a<p.lo?(lowBetter(p)?'faster than predicted':'below prediction'):a>p.hi?(lowBetter(p)?'slower than predicted':'above prediction'):'in range';
 const good=(p,a)=>lowBetter(p)||['pct','bpm'].includes(p.kind)?a<=p.hi:a>=p.lo;
 const predInput=(p,next)=>{const a=S.actuals[p.id];return `<label for="p-${p.id}">${esc(p.m)}<input id="p-${p.id}" data-pred="${p.id}" ${next?'data-next="1"':''} value="${a!=null?esc(fmtPred(p.kind,a).replace(/ W| bpm|%| L\/h|\/100m|\/mi/g,'')):''}" placeholder="${lowBetter(p)?'mm:ss':p.kind==='W'?'watts':p.kind==='bpm'?'bpm':'%'}" ${p.kind==='W'||p.kind==='bpm'?'inputmode="numeric"':''}></label>`};
-const TARGETS=[{date:'2027-03-21',name:'Gate 1',ftp:212,dist:'5K',goal:1350,ids:['5k-nov','5k-g1']},{date:'2027-06-26',name:'Gate 2',ftp:222,dist:'10K',goal:2790,ids:['oly-run','10k-g2']}];
+const TARGETS=[{date:'2027-03-21',name:'Gate 1',ftp:212,dist:'5K',goal:1350,ids:['5k-nov','5k-g1'],ftpIds:['ftp-nov','ftp-feb','ftp-g1']},{date:'2027-06-26',name:'Gate 2',ftp:222,dist:'10K',goal:2790,ids:['oly-run','10k-g2'],ftpIds:['ftp-nov','ftp-feb','ftp-g1','ftp-g2']}];
 function vProgress(){
   const t=todayISO(), st=S.settings, hits=byDate.filter(p=>S.actuals[p.id]!=null), inr=hits.filter(p=>S.actuals[p.id]>=p.lo&&S.actuals[p.id]<=p.hi).length;
   const pos=m=>(m-320)/40*100, fin=S.actuals['race-total'];
   const leg=(id,n,need)=>{const p=PREDS.find(x=>x.id===id),a=S.actuals[id],h=v=>v>=3600?mmss(v).replace(/:\d\d$/,''):mmss(v);return `<tr><th scope="row">${n}</th><td class="mut">${a!=null?'<b style="color:var(--text)">'+mmss(a)+'</b>':h(p.lo)+'–'+h(p.hi)}</td><td ${id==='race-run'?'class="orange"':''}>${need}</td></tr>`};
-  const G=TARGETS.find(g=>g.date>=t&&g.name!=='x'), run=G&&G.ids.map(i=>S.actuals[i]).filter(v=>v!=null).pop();
+  const G=TARGETS.find(g=>g.date>=t&&g.name!=='x'), run=G&&G.ids.map(i=>S.actuals[i]).filter(v=>v!=null).pop(),
+    ftpT=G&&G.ftpIds.map(i=>S.actuals[i]).filter(v=>v!=null).pop(); // gates count test results, not the number typed in Setup
   const bar=(now,l,need,pc,c)=>`<div><div class="hd"><span style="font-size:15px;color:var(--text)"><b style="font-size:20px">${now}</b> ${l}</span><span>needs ${need}</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100,pc)}%;background:${c}"></i></div></div>`;
   const gateDate=GATES.filter(g=>g.date>=t)[0];
   const nxt=byDate.find(p=>S.actuals[p.id]==null), group=nxt?byDate.filter(p=>p.date===nxt.date&&S.actuals[p.id]==null):[];
@@ -942,7 +954,7 @@ function vProgress(){
   <div class="fin" role="img" aria-label="Predicted finish 5:27 to 5:52, most likely 5:39. Target 5:30."><span style="left:0;right:0;top:34px;height:12px;border-radius:6px;background:var(--line)"></span><span style="left:${pos(327)}%;width:${pos(352)-pos(327)}%;top:34px;height:12px;border-radius:6px;background:#6d86c4"></span><span style="left:${pos(339)}%;top:29px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:#fff"></span><span style="left:${pos(330)}%;top:24px;width:3px;height:32px;margin-left:-1px;background:var(--green)"></span><b class="sm" style="left:${pos(330)}%;top:0;transform:translateX(-50%);color:var(--green)">Target 5:30</b><b class="sm" style="left:${pos(339)+3}%;top:4px">Likely 5:39</b><span class="xs mut" style="left:${pos(327)}%;top:54px;transform:translateX(-50%)">5:27</span><span class="xs mut" style="left:${pos(352)}%;top:54px;transform:translateX(-50%)">5:52</span></div>
   <table><thead><tr><th scope="col">Leg</th><th scope="col">Predicted</th><th scope="col">For 5:30</th></tr></thead><tbody>${leg('race-swim','Swim','34:30')}${leg('race-tt','Transitions','8:30')}${leg('race-bike','Bike','3:03')}${leg('race-run','Run','1:44')}</tbody></table>${fin==null?'<div class="sm orange">The run is the gap: 5:30 needs 1:44, faster than the whole predicted range.</div>':''}</section>
   ${fitCard()}
-  ${G?`<section class="card">${hd(G.name,md(G.date))}${bar(st.ftp+' W','FTP',G.ftp+' W',st.ftp/G.ftp*100,'var(--bike)')}${run!=null?bar(mmss(run),G.dist,mmss(G.goal),G.goal/run*100,'var(--run)'):`<div class="hd"><span style="font-size:15px;color:var(--text)">${G.dist}: no result yet</span><span>needs ${mmss(G.goal)}</span></div>`}</section>`:gateDate?`<section class="card">${hd(esc(gateDate.label),md(gateDate.date))}<div>${esc(gateDate.crit)}</div></section>`:''}
+  ${G?`<section class="card">${hd(G.name,md(G.date))}${ftpT!=null?bar(Math.round(ftpT)+' W','FTP, last test',G.ftp+' W',ftpT/G.ftp*100,'var(--bike)'):`<div class="hd"><span style="font-size:15px;color:var(--text)">FTP: no test yet</span><span>needs ${G.ftp} W</span></div>`}${run!=null?bar(mmss(run),G.dist+', last test',mmss(G.goal),G.goal/run*100,'var(--run)'):`<div class="hd"><span style="font-size:15px;color:var(--text)">${G.dist}: no result yet</span><span>needs ${mmss(G.goal)}</span></div>`}</section>`:gateDate?`<section class="card">${hd(esc(gateDate.label),md(gateDate.date))}<div>${esc(gateDate.crit)}</div></section>`:''}
   ${nxt?`<section class="card">${hd(nxt.date<t?'Result to enter':'Next test',fd(nxt.date))}${group.map(p=>`<div>${esc(p.m)}<span class="sub">Predicted ${rangeTxt(p)}${p.note?' · '+esc(p.note):''}</span></div>`).join('')}
   ${typing?`${group.map(p=>predInput(p,1)).join('')}${predErr?`<div class="err">${esc(predErr)}</div>`:''}<div class="btns"><button class="b" data-a="typing">Close</button><button class="b pri" data-a="savepred">Save result</button></div>`:`<div class="btns"><button class="b pri" data-a="fit">Upload FIT file</button><button class="b" data-a="typing">Type result</button></div>`}</section>`:''}
   ${fits.length?`<section class="card">${hd('Uploaded rides')}${fits.map(([d,arr])=>arr.map((f,j)=>`<div><b>${fd(d)} · ${Math.round(f.durMin)} min</b><div class="sm mut">avg ${n0(f.avgP)} W · NP ${n0(f.NP)} · best 20 ${n0(f.b20)} W${f.hr20?' at '+Math.round(f.hr20)+' bpm':''} · avg HR ${n0(f.avgHR)} · max ${f.maxHR??'–'} · IF ${f.IF?f.IF.toFixed(2):'–'} · decoupling ${f.decouple!=null?f.decouple.toFixed(1)+'%':'–'}</div><div class="btns" style="margin-top:8px">${f.b20?`<button class="b" data-a="setftp" data-d="${d}" data-j="${j}">Max test: set FTP ${Math.round(f.b20*0.95)} W</button>`:''}<button class="b" data-a="delfit" data-d="${d}" data-j="${j}">Remove</button></div></div>`).join('')).join('')}</section>`:''}
