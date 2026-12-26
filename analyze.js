@@ -52,11 +52,11 @@ function analyze(s,c,stream,st,ctx){
   // ── FTP / durability tests
   if(g.test&&/^ftp/.test(g.test)){
     const b=W?bestWindows(W,Math.round(1200/dt),1)[0]:null;
-    if(b&&b.v<st.ftp*0.75){out.head='No test effort found';info(`The best 20 min in this ride is only ${Math.round(b.v)} W, so this looks like the warm-up, not the test. If the test was its own recording, it is picked automatically once it syncs. Or upload its FIT under Tests.`);return out;}
+    if(b&&b.v<st.ftp*0.75){out.head='No test effort found';info(`The best 20 min in this ride is only ${Math.round(b.v)} W, so this looks like the warm-up, not the test. If the test was its own recording, it is picked automatically once it syncs. Or upload its FIT under Progress.`);return out;}
     if(b){const f=Math.round(b.v*0.95);info(`Best 20 min: ${Math.round(b.v)} W → FTP ≈ ${f} W (now set to ${st.ftp} W)`);
       out.head=`FTP ≈ ${f} W`; if(f>=195) good('Clears the ≥ 195 W line that keeps 5:30 live'); else if(f<=175) bad('At or under 175 W: target moves to sub-5:45'); else info('Between 175 and 195 W: 5:30 stays a stretch');
-      info('Upload the FIT under Tests (or set FTP in Setup) to update every target.');}
-    else { out.head='Test recorded'; info('No power stream yet. Upload the FIT under Tests to get the result.'); }
+      info('Upload the FIT under Progress (or set FTP in Setup) to update every target.');}
+    else { out.head='Test recorded'; info('No power stream yet. Upload the FIT under Progress to get the result.'); }
     return out;
   }
   if(g.test&&/^dur/.test(g.test)&&W){
@@ -105,7 +105,7 @@ function analyze(s,c,stream,st,ctx){
   if(g.test&&/^5k/.test(g.test)&&c.type==='run'){
     out.head=c.min?`5K in ${mmss(c.min*60)}`:'5K recorded';
     if(c.hr) info(`Avg HR ${Math.round(c.hr)}. An all-out 5K usually averages at or above threshold HR (~${st.lthr}).`);
-    info('Enter the time under Tests and set threshold pace in Setup.');
+    info('Enter the time under Progress and set threshold pace in Setup.');
     return out;
   }
   // ── run

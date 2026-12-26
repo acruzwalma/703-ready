@@ -69,11 +69,11 @@ function runQ(t,kind,min=40){
 function swimCSS(t,min=40){return S('swim',`Swim ${min}: CSS`,min,`400 easy · 8 × 100 at ${t.css(0)} (15 s rest) · 4 × 50 fast · 200 easy`)}
 
 const TESTS={
- '2026-11-07':st=>[S('bike','TEST: 20-min FTP',65,'20 min easy with 3 × 1 min at ~220 W. 5 min hard. 10 min easy. 20 min maximal: start at 195 W, hold 5 min, then raise it if you can. Resistance mode, not ERG. Edge recording, Whoop HR on. Upload the FIT under Tests.',{key:true,test:'ftp-nov'})],
- '2026-11-14':st=>[S('run','TEST: 5K time trial',40,'Flat course (American Tobacco Trail or a track). 15 min easy, 4 × 20 s strides, 5 km even effort. Record HR. Enter the time under Tests.',{key:true,test:'5k-nov'})],
+ '2026-11-07':st=>[S('bike','TEST: 20-min FTP',65,'20 min easy with 3 × 1 min at ~220 W. 5 min hard. 10 min easy. 20 min maximal: start at 195 W, hold 5 min, then raise it if you can. Resistance mode, not ERG. Edge recording, Whoop HR on. Upload the FIT under Progress.',{key:true,test:'ftp-nov'})],
+ '2026-11-14':st=>[S('run','TEST: 5K time trial',40,'Flat course (American Tobacco Trail or a track). 15 min easy, 4 × 20 s strides, 5 km even effort. Record HR. Enter the time under Progress.',{key:true,test:'5k-nov'})],
  '2026-11-15':st=>{const t=T(st);return[S('brick','Bike 90: 2 × 15 sweet spot + run 20',110,`Zone 2 with 2 × 15 min at ${t.W(0.88,0.94)}, then run 20 min easy (${t.easy()}).`,{key:true,intensity:true})]},
- '2026-11-28':st=>{const t=T(st);return[S('bike','TEST: Durability',115,`90 min at ${t.W(0.65,0.70)}, then 20 min maximal. Upload the FIT under Tests.`,{key:true,test:'dur-nov'})]},
- '2027-02-06':st=>[S('bike','TEST: 20-min FTP',65,'Same protocol as Nov 7. Upload the FIT under Tests.',{key:true,test:'ftp-feb'})],
+ '2026-11-28':st=>{const t=T(st);return[S('bike','TEST: Durability',115,`90 min at ${t.W(0.65,0.70)}, then 20 min maximal. Upload the FIT under Progress.`,{key:true,test:'dur-nov'})]},
+ '2027-02-06':st=>[S('bike','TEST: 20-min FTP',65,'Same protocol as Nov 7. Upload the FIT under Progress.',{key:true,test:'ftp-feb'})],
  '2027-03-13':st=>{const t=T(st);return[S('bike','TEST: Durability',115,`90 min at ${t.W(0.65,0.70)}, then 20 min maximal.`,{key:true,test:'dur-mar'})]},
  '2027-03-20':st=>[S('bike','TEST: 20-min FTP (Gate 1)',65,'Same protocol as Nov 7.',{key:true,test:'ftp-g1'})],
  '2027-03-21':st=>[S('run','TEST: 5K time trial (Gate 1)',40,'Same protocol as Nov 14.',{key:true,test:'5k-g1'})],
@@ -82,9 +82,9 @@ const TESTS={
  '2027-04-07':st=>[S('rest','Rest',0,'Date night.')],
  '2027-04-08':st=>[S('strength','Light strength',25,'Half of Strength A at light weights. No heavy deadlifts in race week.')],
  '2027-04-09':st=>{const t=T(st);return[S('brick','Pre-race: bike 25 + run 10',35,`Easy spin with 3 × 1 min at ${t.RP()}, then a 10 min jog. Pack the night before; Pinehurst is about 1 h 15 from Durham.`)]},
- '2027-04-10':st=>[S('brick','RACE: Pinehurst Triathlon Festival (International)',150,'Olympic-style distance at Pinehurst Marina, International start 8:45 am. Rolling, "challenging" bike: ride by power (0.88 × FTP), not speed. Cold April lake and no pool swims since October: wear the wetsuit, start wide and swim the first 400 m relaxed. Enter splits under Tests.',{key:true,test:'oly'})],
+ '2027-04-10':st=>[S('brick','RACE: Pinehurst Triathlon Festival (International)',150,'Olympic-style distance at Pinehurst Marina, International start 8:45 am. Rolling, "challenging" bike: ride by power (0.88 × FTP), not speed. Cold April lake and no pool swims since October: wear the wetsuit, start wide and swim the first 400 m relaxed. Enter splits under Progress.',{key:true,test:'oly'})],
  '2027-04-11':st=>{const t=T(st);return[S('run','Run 30 easy',30,`Recovery jog, ${t.easy()}, or rest.`)]},
- '2027-05-31':st=>[S('swim','TEST: Swim CSS (pool reopens)',45,'First swim since October. 400 easy, 4 × 50 build. 400 m all-out from a push. 10 min easy. 200 m all-out. CSS /100 m = (T400 − T200) ÷ 2. Enter it under Tests and in Setup.',{test:'css-may'})],
+ '2027-05-31':st=>[S('swim','TEST: Swim CSS (pool reopens)',45,'First swim since October. 400 easy, 4 × 50 build. 400 m all-out from a push. 10 min easy. 200 m all-out. CSS /100 m = (T400 − T200) ÷ 2. Enter it under Progress and in Setup.',{test:'css-may'})],
  '2027-06-22':st=>[S('bike','TEST: 20-min FTP (Gate 2)',65,'Same protocol as Nov 7.',{key:true,test:'ftp-g2'})],
  '2027-06-26':st=>[S('run','TEST: 10K time trial (Gate 2)',65,'15 min easy, strides, 10 km even effort.',{key:true,test:'10k-g2'})],
  '2027-08-14':st=>{const t=T(st);return[S('brick','RACE SIM 1',205,`2:45 at ${t.RP()} with race fueling, then 40 min at ${t.rp()}. Practice the full race fueling and fluid plan.`,{key:true,intensity:true})]},
