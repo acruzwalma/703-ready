@@ -625,7 +625,7 @@ function matchRaw(date){
 const wkey=c=>c.day+'|'+(c.id||c.t0||Math.round(c.min||0));
 const wkeys=c=>[wkey(c),...(c.parts||[]).flatMap(p=>[p.id,p.t0].filter(Boolean).map(v=>c.day+'|'+v))]; // a later Garmin sync must not lose the pick
 function matchDay(date){
-  const start=addDays(date,-6), end=addDays(date,2), days={};
+  const start=addDays(date,-6), end=addDays(date,5), days={}; // 5 ahead: a workout from up to 2 days later can fill this day, unless it was given to a session 3 days after that
   for(let d=start;d<=end;d=addDays(d,1)) days[d]=matchRaw(d);
   // 0) Picked by hand ("Use another workout"): that workout counts for this session, and whatever it
   //    was matched to before is free again for the steps below.
@@ -762,7 +762,8 @@ function sessionCard(x,d,r){
     ${early||late?`<div class="sm mut">${early?'Done early, on '+dN(early):'Done late, on '+dN(late)}</div>`:x.picked&&auto.day!==d?`<div class="sm mut">Recording from ${dN(auto.day)}</div>`:''}
     ${auto?reviewHTML(s,auto,manual,d):''}${manual?.rpe||manual?.note?`<div class="sm">${manual.rpe?`<b>Effort ${manual.rpe}/10</b>`:''}${manual.note?(manual.rpe?' · ':'')+esc(manual.note):''}</div>`:''}
     <details><summary>What was planned</summary><div style="padding-top:8px">${stepsHTML(s)}</div></details>
-    <button class="b" data-a="log" data-i="${i}">${manual?.rpe||manual?.note?'Edit log':'Add effort or a note'}</button></section>`;
+    <button class="b" data-a="log" data-i="${i}">${manual?.rpe||manual?.note?'Edit log':'Add effort or a note'}</button>
+    ${auto?`<button class="b" data-a="count" data-v="${esc(wkey(auto))}" aria-expanded="${countOpen===wkey(auto)}">Count for another day</button>${countOpen===wkey(auto)?countHTML(auto,auto.day):''}`:''}</section>`;
   const compare=!isRaceS(s)&&(d===todayISO()&&r.zone==='RED'||!!s.easier), timed=safeSteps(s).some(o=>o.t>0);
   let pick='';
   if(compare){
@@ -779,7 +780,27 @@ function sessionCard(x,d,r){
     <div class="btns"><button class="b" data-a="log" data-i="${i}">Log it</button>${isRaceS(s)?'':`<button class="b" data-a="move" data-i="${i}" aria-expanded="${moveOpen===i}">Move</button>`}<button class="b" data-a="skip" data-i="${i}">${compare?'Rest':'Skip'}</button></div>
     ${moveOpen===i?moveHTML(d,s,i):''}</section>`;
 }
-let moveOpen=null;
+let moveOpen=null, countOpen=null;
+// "Count for another day": give a recording to a different session within 3 days either side
+function countOptions(c,d){
+  const o=[]; for(let k=-3;k<=3;k++){const x=addDays(d,k);matchDay(x).forEach(y=>{if(wantFor(y.s).includes(c.type)&&!isRaceS(y.s)&&!isDone(y)&&!isSkip(y))o.push({x,i:y.i,s:y.s})})}
+  return o.sort((a,b)=>(a.x<d)-(b.x<d)||Math.abs(daysBetween(d,a.x))-Math.abs(daysBetween(d,b.x)));
+}
+function countHTML(c,d){
+  const o=countOptions(c,d); if(!o.length) return '<div class="sm mut">No open session of this type within 3 days.</div>';
+  return `<b>Count it for</b>${o.map(y=>`<button class="opt" data-a="docount" data-v="${esc(wkey(c))}" data-d="${y.x}" data-i="${y.i}"><b>${esc(nameOf(y.s))}${y.s.min?', '+y.s.min+' min':''}</b><span>${y.x===d?'Same day':y.x===addDays(todayISO(),1)?'Tomorrow':y.x===todayISO()?'Today':fd(y.x)}</span></button>`).join('')}`;
+}
+function countFor(k,from,d,i){
+  const src=matchDay(from).find(y=>y.auto&&wkeys(y.auto).includes(k)), L=src&&(S.logs[from]||{})[src.i], o={status:'done',rpe:L&&L.rpe||null,note:L&&L.note||'',use:k};
+  if(L){o.prev={d:from,t:keyOf(src.s),log:L};delete S.logs[from][src.i]} // effort and note go with the workout
+  (S.logs[d]=S.logs[d]||{})[i]=o;
+}
+function uncount(d,i){
+  const o=(S.logs[d]||{})[i]; if(!o) return; delete S.logs[d][i];
+  if(o.prev){const j=sessionsFor(o.prev.d).filter(s=>s.type!=='rest').findIndex(s=>keyOf(s)===o.prev.t);if(j>=0)(S.logs[o.prev.d]=S.logs[o.prev.d]||{})[j]=o.prev.log}
+}
+// Recordings from day d that were given by hand to a session on another day
+function givenAway(d){const o=[];for(let k=-3;k<=3;k++){if(!k)continue;const x=addDays(d,k);matchDay(x).forEach(y=>{if(y.picked&&y.auto&&y.auto.day===d)o.push({x,i:y.i,s:y.s,c:y.auto})})}return o}
 function vToday(){
   const d=curDate, t=todayISO(), r=rulesFor(d), items=matchDay(d), all=sessionsFor(d), dow=(D(d).getDay()+6)%7;
   let html=header(fd(d),d===t?'':`<button data-a="goto" data-v="${t}" style="text-decoration:underline;min-height:32px">Back to today</button>`)+'<main>'+weekStrip(d);
@@ -788,13 +809,14 @@ function vToday(){
   const info=[]; if(isCall(d)) info.push(`On call. ${dow>=5?'Do the long sessions indoors (trainer, treadmill) and keep them.':'If the day falls apart, do this session the next morning you can (not Wednesday).'}`);
   info.push(...notesFor(d));
   const away=(S.moves||[]).filter(m=>m.from===d&&rawSessions(d).some(s=>s.title===m.title));
-  if(info.length||away.length) html+=`<div class="info">${info.map(x=>`<div>${esc(x)}</div>`).join('')}${away.map(m=>`<div class="row"><span class="g">${esc(nameOf(rawSessions(d).find(s=>s.title===m.title)))} moved to ${dN(m.to)}.</span><button class="lk" data-a="undomove" data-v="${esc(m.title)}" data-d="${d}">Undo</button></div>`).join('')}</div>`;
+  const given=givenAway(d);
+  if(info.length||away.length||given.length) html+=`<div class="info">${info.map(x=>`<div>${esc(x)}</div>`).join('')}${away.map(m=>`<div class="row"><span class="g">${esc(nameOf(rawSessions(d).find(s=>s.title===m.title)))} moved to ${dN(m.to)}.</span><button class="lk" data-a="undomove" data-v="${esc(m.title)}" data-d="${d}">Undo</button></div>`).join('')}${given.map(g=>`<div class="row"><span class="g">Your ${Math.round(g.c.min||0)} min ${esc(g.c.type)} counts for ${esc(nameOf(g.s))}, ${dN(g.x)}.</span><button class="lk" data-a="uncount" data-d="${g.x}" data-i="${g.i}">Undo</button></div>`).join('')}</div>`;
   if(!all.length) html+=`<section class="card mut">Nothing planned.</section>`;
   else if(!items.length) html+=`<section class="card"><div class="row">${tile('rest')}<div class="g"><h2>Rest</h2><div class="sm mut">${esc(all[0].detail==='Off.'?'Nothing planned.':all[0].detail)}${dow===2&&all[0].detail==='Off.'?' Date night with Sam.':''}</div></div></div></section>`;
   html+=items.map(x=>sessionCard(x,d,r)).join('');
-  const extra=[...matchRaw(d).left,...matchRaw(d).items.filter(x=>x.auto&&x.manual?.use==='none').map(x=>x.auto)]; if(extra.length) html+=`<section class="card">${hd('Also recorded')}${extra.map(c=>`<div class="sm">${esc(c.label)} · ${srcTxt(c)} <span class="faint">(${c.src})</span></div>`).join('')}</section>`;
+  const extra=[...matchRaw(d).left,...matchRaw(d).items.filter(x=>x.auto&&x.manual?.use==='none').map(x=>x.auto)].filter(c=>!given.some(g=>wkeys(g.c).some(k=>wkeys(c).includes(k)))); if(extra.length) html+=`<section class="card">${hd('Also recorded')}${extra.map(c=>`<div class="sm">${esc(c.label)} · ${srcTxt(c)} <span class="faint">(${c.src})</span></div><button class="b" data-a="count" data-v="${esc(wkey(c))}" aria-expanded="${countOpen===wkey(c)}">Count for a session</button>${countOpen===wkey(c)?countHTML(c,d):''}`).join('')}</section>`;
   const nx=addDays(d,1), ns=sessionsFor(nx);
-  if(ns.length) html+=`<button class="li" data-a="goto" data-v="${nx}" style="gap:12px;padding:4px">${tile(ns[0].type,1)}<span class="g"><span class="xs mut" style="display:block">${d===t?'Tomorrow':dN(nx)}</span>${esc(ns.map(s=>nameOf(s)+(s.min?` ${s.min} min`:'')).join(', then '))}</span><span class="mut" style="display:flex">${ic('right',18)}</span></button>`;
+  if(ns.length) html+=`<button class="li" data-a="goto" data-v="${nx}" style="gap:12px;padding:4px">${tile(ns[0].type,1)}<span class="g"><span class="xs mut" style="display:block">${d===t?'Tomorrow':dN(nx)}</span>${esc(ns.map(s=>{const y=matchDay(nx).find(q=>q.s===s||keyOf(q.s)===keyOf(s));return nameOf(s)+(y&&isDone(y)?' (done)':s.min?` ${s.min} min`:'')}).join(', then '))}</span><span class="mut" style="display:flex">${ic('right',18)}</span></button>`;
   return html+'</main>';
 }
 // ── log sheet: result, effort, note, and which recording counts ──
@@ -1181,6 +1203,9 @@ document.addEventListener('click',async e=>{
   else if(a==='ease'){const x=item();if(x){const k=keyOf(x.s),L=(S.easy=S.easy||{})[curDate]||[];S.easy[curDate]=v==='1'?[...new Set([...L,k])]:L.filter(y=>y!==k);save()}}
   else if(a==='move'){moveOpen=moveOpen===+i?null:+i}
   else if(a==='domove'){const x=item();if(x){moveSession(curDate,x.s,v);moveOpen=null;save()}}
+  else if(a==='count'){countOpen=countOpen===v?null:v}
+  else if(a==='docount'){countFor(v,v.split('|')[0],el.dataset.d,+i);countOpen=null;save()}
+  else if(a==='uncount'){uncount(el.dataset.d,+i);save()}
   else if(a==='undomove'){undoMove(el.dataset.d,v);save()}
   else if(a==='log'){openLog(i)}
   else if(a==='rpe'){LG.rpe=LG.rpe===+v?null:+v}
